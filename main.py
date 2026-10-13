@@ -31,10 +31,12 @@ else:
 def start_ngrok(target_dir):
     ngrok_exe = os.path.join(target_dir, "ngrok.exe")
     if os.path.exists(ngrok_exe):
-        try:
-            subprocess.run([ngrok_exe, "config", "add-authtoken", "***REDACTED_OLD_NGROK_AUTHTOKEN***"], cwd=target_dir, capture_output=True)
-        except Exception:
-            pass
+        ngrok_token = os.environ.get("NGROK_AUTHTOKEN", "***REDACTED_OLD_NGROK_AUTHTOKEN***")
+        if ngrok_token:
+            try:
+                subprocess.run([ngrok_exe, "config", "add-authtoken", ngrok_token], cwd=target_dir, capture_output=True)
+            except Exception:
+                pass
         target = f"http://127.0.0.1:{port}"
         try:
             out = subprocess.check_output('tasklist /FI "IMAGENAME eq ngrok.exe"', shell=True).decode('utf-8', errors='ignore')

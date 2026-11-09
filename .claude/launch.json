@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "pos-local",
+      "runtimeExecutable": "D:\\MasterCare-POS\\pos-pet-oem\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["main.py"],
+      "cwd": "D:\\MasterCare-POS\\pos-pet-oem",
+      "port": 8998,
+      "env": {
+        "POS_PORT": "8998",
+        "POS_DB_PATH": "D:\\MasterCare-POS\\pos-pet-oem\\data\\pos_local_test.db",
+        "POS_DISABLE_BACKGROUND": "1",
+        "PYTHONUTF8": "1"
+      }
+    }
+  ]
+}

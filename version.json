@@ -1,0 +1,149 @@
+{
+  "version": "v3.6.5",
+  "build_date": "2026.10.17",
+  "commit_hash": "3c921ca",
+  "branch": "main",
+  "release_title": "Bản Cập Nhật v3.6.2: Mẫu In Khổ Lớn & In Địa Chỉ Khách Hàng",
+  "changelog": [
+    {
+      "tag": "v3.6.5",
+      "date": "2026.10.17",
+      "title": "Bản phát hành v3.6.5 (2026.10.17)",
+      "is_new": true,
+      "items": [
+        "Cập nhật tài liệu tiến độ dự án và kiểm tra hệ thống",
+        "Tối ưu phân trang máy chủ sàn TMĐT, chuẩn hóa KPI độc lập và hộp thoại xác nhận"
+      ]
+    },
+    {
+      "tag": "v3.6.4",
+      "date": "2026.10.17",
+      "title": "Bản phát hành v3.6.4 (2026.10.17)",
+      "is_new": false,
+      "items": [
+        "Sửa múi giờ biểu đồ Gantt, đồng bộ định dạng ngày giờ Việt Nam",
+        "Chuẩn hóa số cột bảng dữ liệu, định dạng tiền tệ và ngày giờ VN",
+        "Thay đổi danh sách chọn đơn giản thành modal tìm kiếm gán sản phẩm cho xưởng",
+        "Cập nhật kế hoạch khắc phục lỗi và trạng thái dự án",
+        "Giới hạn giá trả hàng loại trừ phí ship/ví, kiểm tra tồn kho và sao lưu DB an toàn",
+        "Khắc phục các lỗi nghiệp vụ và bảo mật tại cài đặt, trả hàng, định lượng và ví",
+        "Khóa bảo mật các endpoint xóa hàng loạt bằng phân quyền và tự động sao lưu",
+        "Đóng gói lại POS_Mastercare.exe sau khi hoàn thiện bảo mật API",
+        "Hoàn tất khóa bảo mật API và phân quyền chặt chẽ",
+        "Gỡ bỏ bookmarklet sàn TMĐT để đảm bảo an toàn phiên làm việc",
+        "Tải file Excel và trang in ấn qua cơ chế xác thực an toàn",
+        "Bổ sung hàm hỗ trợ tải file và mở trang có xác thực người dùng",
+        "Ẩn URL chứa token bot Telegram trong nhật ký hệ thống"
+      ]
+    },
+    {
+      "tag": "v3.6.3",
+      "date": "2026.10.14",
+      "title": "Bản phát hành v3.6.3 (2026.10.14)",
+      "is_new": false,
+      "items": [
+        "docs(roadmap): update PROJECT_MAP.html checkpoint for simplified inline print designer",
+        "feat(print-designer): simplify designer, remove token chips/picker and add inline click-to-edit",
+        "fix(print-designer): fix B2B template switching, synchronize preset and paper size dropdowns, add quick tag chips",
+        "Revert \"feat(print-designer): build universal WYSIWYG and token print designer for all 6 document types\"",
+        "feat(print-designer): build universal WYSIWYG and token print designer for all 6 document types",
+        "feat(bom-cost): support automatic two-tier OEM cost calculation (BOM packaging + factory processing fee) on cost summary card",
+        "feat(ai-oem): inject OEM factory knowledge graph into AI context, support manual type override dropdown, and 1-click OEM order creation",
+        "feat(ai): add AI agent vision tab for doc parsing, decouple activity log subtab, and cleanup company settings",
+        "fix(print): leave bank & VietQR boxes blank for debt orders and force A4 landscape full width",
+        "perf: enable Gzip compression, async queue activity log, cache git metadata, add DB indexes, and safe SQLite online backup",
+        "fix(debt): bundle latest POS_Mastercare.exe binary and fix order list refresh after debt payment",
+        "feat(ui): modernize order detail modal, remove close button, enable ESC key and backdrop click to close",
+        "feat(debt): settle customer order debt directly and via FIFO, auto-update order paid/debt amounts",
+        "fix(print): fix reprint missing customer address and multipage cutoff on A4 landscape",
+        "fix(pos): auto-bind customer address on tab selection, auto-inject into A4 presets, and support multi-page printing"
+      ]
+    },
+    {
+      "tag": "v3.6.2",
+      "date": "2026.10.13",
+      "title": "Bản phát hành v3.6.2 (2026.10.13)",
+      "is_new": false,
+      "items": [
+        "feat(print): Thêm tuỳ chọn in địa chỉ khách hàng trong cài đặt mẫu in",
+        "fix(pos): Tự động nạp địa chỉ khách hàng khi chọn tại POS và tự hiển thị trên hóa đơn A4",
+        "fix(print): Khắc phục lỗi mất chân trang / trắng trang đơn hàng lớn A4 nhiều món",
+        "fix(print): Khắc phục lỗi in lại không hiện địa chỉ và lỗi cắt chân trang / khóa 1 trang trên A4 ngang",
+        "feat(debt): Tự động cấn trừ công nợ vào hóa đơn bán hàng (đơn đích danh & FIFO) và ẩn đơn khi trả đủ",
+        "feat(ui): Hiện đại hóa modal chi tiết hóa đơn, bỏ nút đóng, hỗ trợ đóng bằng ESC và nhấp ra ngoài",
+        "perf: Bật nén Gzip, async queue activity log, cache git metadata, thêm DB index orders/cashbook, và SQLite safe online backup",
+        "fix(print): Khóa chuẩn A4 Landscape 297x210mm full width 1 trang và để trống ô Bank/VietQR khi là đơn nợ",
+        "feat(ai): Tác nhân AI Copilot bóc tách ảnh hóa đơn/bill tự động tạo đơn POS, PN, OEM, Thu Chi; tối ưu cài đặt & lưu Drive webhook",
+        "feat(ai-oem): Nạp tri thức xưởng OEM & sản phẩm trong CSDL cho AI nhận diện tự động Lucky Star, GC244..GC247, VAT 8%, CK 5%, Cọc; hỗ trợ đổi loại đơn linh hoạt và 1-chạm điền đơn OEM",
+        "feat(bom-cost): Tính giá vốn 2 tầng tự động cho sản phẩm OEM (BOM bao bì + Phí xưởng gia công ròng gần nhất) trên card tóm tắt & cập nhật tự động",
+        "fix(print-designer): Sửa triệt để lỗi chuyển mẫu đại lý A4 B2B, đồng bộ dropdown khổ giấy/preset, và bổ sung thanh chèn biến nhanh {{...}}"
+      ]
+    },
+    {
+      "tag": "v3.6.1",
+      "date": "2026.10.11",
+      "title": "Bản phát hành v3.6.1 (2026.10.11)",
+      "is_new": false,
+      "items": [
+        "fix(print-designer): sync alignment coordinates with real print and preserve draft code",
+        "feat(pos-print): show full bank name on invoices (e.g. Ngân hàng TMCP Tiên Phong (TPBank))",
+        "fix(pos): bank picker for VietQR, transfer account excludes cash, block incomplete bank accounts; rebuild exe",
+        "fix(pos): sync payment method and fallback bank account info",
+        "fix(pos): remove points accumulation popup on checkout",
+        "feat(version): add automatic semver bump script and live commit counting"
+      ]
+    },
+    {
+      "tag": "v3.6.0",
+      "date": "2026.10.11",
+      "title": "Bản phát hành v3.6.0 (2026.10.11)",
+      "is_new": false,
+      "items": [
+        "docs(roadmap): update project map v5.1 and project state checkpoint",
+        "fix(pos-print): preserve selected print template and sync bank account by payment method",
+        "feat(pos): add split cart item to manual gift and merge back support",
+        "feat(pos): add order returns & exchanges, fix POS cart rendering and panel null checks",
+        "feat(promotions): add buy-x-get-y promo rules, auto-cart gift injection, and schema migrations",
+        "feat(print-designer): 2-column layout with doc-type dropdown, clean canvas preview, 2-column header support, and configurable table columns",
+        "feat(print): add preset visibility toggle, dynamic paper tabs filter, bank account sync, and logo size controls",
+        "fix(print): comprehensive overhaul for print presets, bold mapping, A5 size, multi-client merge, and offline tailwind",
+        "docs(checkpoint): update PROJECT_STATE.md and PROJECT_MAP.html checkpoint for 2026-10-09",
+        "feat(version): auto-inject live git commits into changelog so latest updates are never missed",
+        "feat(ux): add wheel guard, realtime currency formatting, blank default inputs, global ESC closer, and hotkeys system",
+        "fix(spa): implement instant 0ms auto-pricing calculation and case-insensitive smart weight ranges",
+        "fix(system): enhance git remote check with ssh keys and always expose manual sync button",
+        "fix(ui): replace browser native confirm dialogs with unified POS confirmation modal",
+        "feat(system): add 1-click server auto-updater from version modal compatible with local and cloud deployments"
+      ]
+    },
+    {
+      "tag": "v3.5.0",
+      "date": "2026.10.09",
+      "title": "Bản phát hành chính thức ngày 09/10/2026",
+      "is_new": false,
+      "items": [
+        "⌨️ Trải Nghiệm & Phím Tắt: Chặn cuộn chuột (Wheel Guard) đổi số lượng; định dạng tiền tệ real-time có dấu chấm phân cách; để trống mặc định các ô giá/phụ thu; đóng modal bằng phím ESC; thêm bảng trợ giúp phím tắt POS (F1-F10).",
+        "💆 Spa Auto-Pricing: Tự động tính tiền tức thì 0ms khi gõ kg hoặc chọn gói dịch vụ; so khớp thông minh không phân biệt chữ hoa/thường; tự động xử lý khi cân nặng vượt trần bảng giá.",
+        "🎨 Modal Xác Nhận Đồng Bộ: Thay thế toàn bộ popup xám cũ của trình duyệt bằng modal xác nhận chuẩn POS (backdrop blur, icon phân loại màu, nút Xác Nhận & Hoàn Tác).",
+        "🚀 Cập Nhật 1 Chạm: Thêm nút cập nhật máy chủ trực tiếp từ modal phiên bản (tương thích cả máy local và server cloud sau này).",
+        "💳 Nạp Ví Spa: Tùy chọn tài khoản ngân hàng hoặc két tiền; tự động tích điểm loyalty; xem, sửa và xóa phiếu nạp hoàn tác đồng bộ 100%.",
+        "🖨️ Thiết Kế Mẫu In: Bố cục 3 cột chuẩn KiotViet; Auto-Flow xếp dòng dọc chống đè chữ; kéo thả đổi thứ tự; lọc mẫu in theo loại chứng từ.",
+        "⚖️ Kiểm Kê Kho Linh Hoạt: Hỗ trợ kiểm đếm từng phần theo danh mục hoặc sản phẩm chọn lọc; checkbox chọn món; chỉ cân bằng các món đã kiểm.",
+        "🏷️ Định Lượng Nguyên Liệu BOM: Tự động gắn huy hiệu 'Đã có BOM' / 'Chưa có BOM'; bộ 3 tab lọc nhanh sản phẩm thiếu định lượng.",
+        "🏭 Đặt Hàng Gia Công OEM: Mở khóa sửa và xóa đơn OEM ở mọi trạng thái; tự động hoàn tác kho thành phẩm, vật tư xưởng và sổ quỹ.",
+        "📥 Đơn Nhập Hàng NCC: Ô số lượng và thực trả NCC để trống linh hoạt theo thực tế."
+      ]
+    },
+    {
+      "tag": "v3.4.1",
+      "date": "2026.10.01",
+      "title": "Bản cập nhật đầu tháng 10",
+      "is_new": false,
+      "items": [
+        "Sổ quỹ đa tài khoản, chuyển tiền nội bộ, đọc số tiền thành chữ tiếng Việt.",
+        "Xem trước và chọn kích thước hóa đơn K80 & A4 tức thì.",
+        "Đăng nhập: Hiện/ẩn mật khẩu và phát hiện Caps Lock."
+      ]
+    }
+  ]
+}

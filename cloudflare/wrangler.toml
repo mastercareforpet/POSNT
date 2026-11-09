@@ -21,4 +21,7 @@ new_sqlite_classes = ["PosStore"]
 [vars]
 POS_STORE = "main"
 
-# Bi mat (khong ghi vao file): npx wrangler secret put POS_JWT_SECRET
+# Bi mat (KHONG ghi vao file nay) - dat 1 lan bang lenh:
+#   npx wrangler secret put POS_JWT_SECRET              (chuoi ngau nhien dai, ky phien dang nhap)
+#   npx wrangler secret put POS_ADMIN_INITIAL_PASSWORD  (mat khau admin ban dau truoc khi nap du lieu that)
+#   npx wrangler secret put POS_IMPORT_KEY              (khoa cho cong cu cloudflare/import_db.py)

@@ -2609,6 +2609,15 @@ def init_db():
     from passlib.context import CryptContext
     _pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
+    # Mat khau admin ban dau: may tiem giu "admin123" nhu cu. Tren Cloudflare (mo ra internet) KHONG dung
+    # mat khau doan duoc: lay tu bien bi mat POS_ADMIN_INITIAL_PASSWORD, khong co thi sinh ngau nhien.
+    _initial_pw = os.environ.get("POS_ADMIN_INITIAL_PASSWORD") or ""
+    if not _initial_pw:
+        if os.environ.get("POS_RUNTIME") == "cloudflare":
+            import secrets as _secrets
+            _initial_pw = _secrets.token_urlsafe(24)
+        else:
+            _initial_pw = "admin123"
     cur.execute("SELECT COUNT(*) FROM staff WHERE username='admin'")
     if cur.fetchone()[0] == 0:
         cur.execute("SELECT id FROM staff WHERE role='admin' OR role='owner' LIMIT 1")
@@ -2616,12 +2625,12 @@ def init_db():
         if _existing:
             cur.execute(
                 "UPDATE staff SET username=?, password_hash=?, is_active=1 WHERE id=?",
-                ("admin", _pwd_ctx.hash("admin123"), _existing[0])
+                ("admin", _pwd_ctx.hash(_initial_pw), _existing[0])
             )
         else:
             cur.execute(
                 "INSERT INTO staff (name, username, password_hash, role, is_active, commission_rate) VALUES (?,?,?,?,1,0.0)",
-                ("Quản Lý", "admin", _pwd_ctx.hash("admin123"), "owner")
+                ("Quản Lý", "admin", _pwd_ctx.hash(_initial_pw), "owner")
             )
 
     # Tao tai khoan mac dinh neu chua co

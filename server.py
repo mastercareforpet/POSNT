@@ -114,7 +114,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+# Tren Cloudflare, mang Cloudflare tu nen gzip/brotli; nen them o day lam hong body tra ve.
+if os.environ.get("POS_RUNTIME") != "cloudflare":
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # Middleware ghi log tất cả request và bắt lỗi ngoại lệ
 @app.middleware("http")
@@ -629,4 +631,8 @@ for _r in (
     hotel_router, ai_assistant_router, marketplace_router, hrm_router,
 ):
     app.include_router(_r, dependencies=_LOGIN_REQUIRED)
+
+if os.environ.get("POS_RUNTIME") == "cloudflare" or os.environ.get("POS_DB_BACKEND") in ("do", "do_fake"):
+    from routers.cf_admin import router as cf_admin_router
+    app.include_router(cf_admin_router)  # tu kiem tra quyen (khoa nhap du lieu hoac owner)
  

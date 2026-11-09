@@ -4,6 +4,7 @@ Middleware khong dung duoc Depends(get_current_user) nen tu giai ma JWT tu heade
 Mo ta hanh dong (action) duoc suy tu method + path (VD: POST /api/orders -> "Tao don hang"),
 neu path khong khop pattern nao thi dung mo ta chung "METHOD /path".
 """
+import os
 import re
 import queue
 import threading
@@ -13,6 +14,24 @@ from dependencies import SECRET, ALGO
 from database import get_db
 
 _LOG_QUEUE = queue.Queue(maxsize=2000)
+# Cloudflare Workers khong co thread -> ghi log truc tiep (Durable Object ghi SQLite rat nhanh)
+_SYNC_WRITE = os.environ.get("POS_RUNTIME") == "cloudflare"
+
+
+def _write_log(staff_id, action, method, path, ip):
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("SELECT name, role FROM staff WHERE id=?", (staff_id,))
+    row = cur.fetchone()
+    staff_name = row["name"] if row else None
+    role = row["role"] if row else None
+    cur.execute(
+        "INSERT INTO activity_log (staff_id, staff_name, role, action, method, path, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (staff_id, staff_name, role, action, method, path, ip)
+    )
+    db.commit()
+    db.close()
+
 
 def _log_worker():
     while True:
@@ -20,26 +39,15 @@ def _log_worker():
             item = _LOG_QUEUE.get()
             if item is None:
                 break
-            staff_id, action, method, path, ip = item
-            db = get_db()
-            cur = db.cursor()
-            cur.execute("SELECT name, role FROM staff WHERE id=?", (staff_id,))
-            row = cur.fetchone()
-            staff_name = row["name"] if row else None
-            role = row["role"] if row else None
-            cur.execute(
-                "INSERT INTO activity_log (staff_id, staff_name, role, action, method, path, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (staff_id, staff_name, role, action, method, path, ip)
-            )
-            db.commit()
-            db.close()
+            _write_log(*item)
         except Exception:
             pass
         finally:
             _LOG_QUEUE.task_done()
 
-_worker_thread = threading.Thread(target=_log_worker, daemon=True, name="ActivityLoggerWorker")
-_worker_thread.start()
+if not _SYNC_WRITE:
+    _worker_thread = threading.Thread(target=_log_worker, daemon=True, name="ActivityLoggerWorker")
+    _worker_thread.start()
 
 # Danh sach mau -> mo ta nghiep vu de doc. Kiem tra theo thu tu, khop dau tien duoc dung.
 ACTION_PATTERNS = [
@@ -120,6 +128,12 @@ def log_activity_from_request(request, response):
 
     action = _describe(request.method, request.url.path)
     ip = request.client.host if request.client else None
+    if _SYNC_WRITE:
+        try:
+            _write_log(staff_id, action, request.method, request.url.path, ip)
+        except Exception:
+            pass
+        return
     try:
         _LOG_QUEUE.put_nowait((staff_id, action, request.method, request.url.path, ip))
     except queue.Full:

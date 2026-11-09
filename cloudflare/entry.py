@@ -58,9 +58,10 @@ def _boot(env):
     os.environ["POS_RUNTIME"] = "cloudflare"
     os.environ["POS_DISABLE_BACKGROUND"] = "1"
     os.environ["POS_DB_PATH"] = os.path.join(_WORKDIR, "data", "unused.db")
-    secret = _env_str(env, "POS_JWT_SECRET")
-    if secret:
-        os.environ["POS_JWT_SECRET"] = secret
+    for name in ("POS_JWT_SECRET", "POS_IMPORT_KEY"):
+        val = _env_str(env, name)
+        if val:
+            os.environ[name] = val
     os.makedirs(_WORKDIR, exist_ok=True)
     _write_bundled_files()
     os.chdir(_WORKDIR)

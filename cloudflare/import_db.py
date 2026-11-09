@@ -58,8 +58,13 @@ def main():
         if t not in SKIP_TABLES]
     order = fk_order(src, tables)
 
-    print("1) Xoa du lieu cu tren Cloudflare (bang con truoc)...")
-    for t in reversed(order):
+    print("1) Tao bang/cot con thieu + xoa du lieu cu tren Cloudflare...")
+    for t in order:  # tao bang cha truoc (khoa ngoai)
+        info = list(src.execute(f'PRAGMA table_info("{t}")'))
+        create_sql = src.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()[0]
+        post({"table": t, "columns": [r[1] for r in info], "rows": [], "truncate": False,
+              "create_sql": create_sql, "col_types": {r[1]: (r[2] or "") for r in info}})
+    for t in reversed(order):  # xoa bang con truoc
         cols = [r[1] for r in src.execute(f'PRAGMA table_info("{t}")')]
         post({"table": t, "columns": cols, "rows": [], "truncate": True})
 

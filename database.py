@@ -2160,6 +2160,28 @@ def init_db():
         cur.execute("ALTER TABLE pet_service_tickets ADD COLUMN service_changed_at TEXT DEFAULT ''")
     if 'payment_status' not in ticket_cols:
         cur.execute("ALTER TABLE pet_service_tickets ADD COLUMN payment_status TEXT DEFAULT 'unpaid'")
+    # Danh sach dich vu chi tiet (JSON) - routers/partners.py, services/commission.py, xuat Excel don/bao cao
+    # deu doc cot nay nhung truoc day init_db khong tao -> database moi bi loi "no such column".
+    if 'services_json' not in ticket_cols:
+        cur.execute("ALTER TABLE pet_service_tickets ADD COLUMN services_json TEXT DEFAULT '[]'")
+    # Cac cot mo rong bang Spa (routers/partners.py PetServiceCreate) - truoc day chi co tren DB cu cua tiem,
+    # database moi (va ban Cloudflare) thieu -> loi "no such column" + mat du lieu khi chuyen DB.
+    _spa_ext_cols = [
+        ("ticket_number", "INTEGER"), ("ticket_date", "TEXT"), ("dye_package", "TEXT DEFAULT ''"),
+        ("weight_at_service", "REAL"), ("shaving_feet", "TEXT DEFAULT 'Không cạo bàn'"),
+        ("customer_request", "TEXT DEFAULT ''"), ("accessories", "TEXT DEFAULT ''"),
+        ("payment_method", "TEXT DEFAULT ''"), ("call_status", "TEXT DEFAULT 'Chưa gọi'"),
+        ("received_time", "TEXT DEFAULT ''"), ("arrival_method", "TEXT DEFAULT 'Khách chở tới'"),
+        ("checkout_time", "TEXT DEFAULT ''"), ("return_method", "TEXT DEFAULT 'Khách đón'"),
+        ("staff_receiver", "TEXT DEFAULT ''"), ("staff_worker_1", "TEXT DEFAULT ''"),
+        ("staff_worker_2", "TEXT DEFAULT ''"), ("staff_cutter", "TEXT DEFAULT ''"), ("staff_dyer", "TEXT DEFAULT ''"),
+        ("surcharge", "REAL DEFAULT 0.0"), ("art_cutting_fee", "REAL DEFAULT 0.0"),
+        ("teeth_cleaning", "REAL DEFAULT 0.0"), ("shipping_fee", "REAL DEFAULT 0.0"),
+        ("tip_amount", "REAL DEFAULT 0.0"), ("send_to_hotel", "INTEGER DEFAULT 0"),
+    ]
+    for _col, _typ in _spa_ext_cols:
+        if _col not in ticket_cols:
+            cur.execute(f"ALTER TABLE pet_service_tickets ADD COLUMN {_col} {_typ}")
 
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pet_service_tickets_cust ON pet_service_tickets(customer_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pet_service_tickets_created ON pet_service_tickets(created_at DESC)")

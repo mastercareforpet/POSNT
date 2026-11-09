@@ -11,7 +11,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from database import get_db, execute_batch
 from logger_config import get_module_logger
 from routers.cashbook import generate_cashbook_code
-from dependencies import require_role, require_permission, require_any_permission, resolve_payment_account
+from dependencies import require_role, require_permission, require_any_permission, resolve_payment_account, get_optional_user
 
 logger = get_module_logger("partners")
 
@@ -342,7 +342,7 @@ def download_contacts_template(type: str = "customer"):
     )
 
 @router.post("/import-excel")
-async def import_contacts_excel(file: UploadFile = File(...), type: str = "customer"):
+async def import_contacts_excel(file: UploadFile = File(...), type: str = "customer", user=Depends(get_optional_user)):
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="File tải lên rỗng!")

@@ -192,6 +192,69 @@ def _exec(storage, sql, params):
     return cols, rows, written
 
 
+MAX_BOUND_PARAMS = 100  # gioi han tham so ? moi cau SQL cua Durable Object / D1
+
+
+def _sql_literal(v):
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")):
+            return "NULL"
+        return repr(v)
+    if isinstance(v, (bytes, bytearray, memoryview)):
+        return "X'" + bytes(v).hex() + "'"
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+def inline_params(sql: str, params) -> str:
+    """Thay tung dau ? (ngoai chuoi '...'/"..." va comment) bang gia tri literal da thoat an toan.
+
+    Dung khi cau SQL co > MAX_BOUND_PARAMS tham so (vd `WHERE id IN (?,?,...)` voi 1.000 ma don).
+    """
+    out, i, n, pi = [], 0, len(sql), 0
+    params = list(params)
+    while i < n:
+        ch = sql[i]
+        if ch in ("'", '"', "`"):
+            j = i + 1
+            while j < n:
+                if sql[j] == ch:
+                    if j + 1 < n and sql[j + 1] == ch:
+                        j += 2
+                        continue
+                    break
+                j += 1
+            out.append(sql[i:j + 1])
+            i = j + 1
+        elif ch == "-" and sql.startswith("--", i):
+            j = sql.find("\n", i)
+            j = n if j < 0 else j
+            out.append(sql[i:j])
+            i = j
+        elif ch == "/" and sql.startswith("/*", i):
+            j = sql.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(sql[i:j])
+            i = j
+        elif ch == "?":
+            if pi >= len(params):
+                raise sqlite3.ProgrammingError("Incorrect number of bindings supplied")
+            out.append(_sql_literal(params[pi]))
+            pi += 1
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    if pi != len(params):
+        raise sqlite3.ProgrammingError("Incorrect number of bindings supplied")
+    return "".join(out)
+
+
 def _translate_error(e):
     msg = str(e)
     low = msg.lower()
@@ -245,6 +308,8 @@ class DOCursor:
                 self._set_result(None, [])
                 self.rowcount = -1
                 return self
+        if len(params) > MAX_BOUND_PARAMS:
+            s, params = inline_params(s, params), []
         try:
             cols, rows, written = _exec(self._conn._storage, s, params)
         except Exception as e:  # noqa: BLE001
@@ -379,6 +444,8 @@ class _FakeSql:
 
     def exec(self, query, *bindings):
         u = query.strip().upper()
+        if len(bindings) > MAX_BOUND_PARAMS:
+            raise RuntimeError("Error: too many SQL variables: SQLITE_ERROR")
         if _TX_STMT.match(query):
             raise RuntimeError("Error: To execute a transaction, please use the state.storage.transaction() API")
         if u.startswith("PRAGMA") and any(k in u for k in self._FORBIDDEN_PRAGMA):

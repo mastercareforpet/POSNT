@@ -6,7 +6,8 @@
 """
 import hmac
 import os
-from typing import Any, List
+import re
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -45,14 +46,34 @@ class ImportChunk(BaseModel):
     columns: List[str]
     rows: List[List[Any]]
     truncate: bool = False
+    # Cau truc bang o DB nguon: tao bang/cot con thieu tren Cloudflare de KHONG mat du lieu
+    # (vd bang KOC/HRM chi duoc tao luc mo tinh nang lan dau).
+    create_sql: Optional[str] = None
+    col_types: Optional[Dict[str, str]] = None
+
+
+def _ensure_table_and_columns(cur, body: "ImportChunk"):
+    cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (body.table,))
+    if not cur.fetchone():
+        sql = (body.create_sql or "").strip()
+        if not sql.upper().startswith("CREATE TABLE"):
+            return False
+        sql = re.sub(r"^CREATE TABLE\s+(IF NOT EXISTS\s+)?", "CREATE TABLE IF NOT EXISTS ", sql, flags=re.I)
+        cur.execute(sql)
+    cur.execute(f"PRAGMA table_info({_ident(body.table)})")
+    have = {r["name"] for r in cur.fetchall()}
+    for col, typ in (body.col_types or {}).items():
+        if col not in have:
+            typ = typ if re.fullmatch(r"[A-Za-z ()0-9,]*", typ or "") else ""
+            cur.execute(f"ALTER TABLE {_ident(body.table)} ADD COLUMN {_ident(col)} {typ}".rstrip())
+    return True
 
 
 @router.post("/import")
 def import_chunk(body: ImportChunk, user=Depends(_admin_auth)):
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (body.table,))
-    if not cur.fetchone():
+    if not _ensure_table_and_columns(cur, body):
         return {"table": body.table, "skipped": "bang khong ton tai tren Cloudflare"}
     cur.execute(f"PRAGMA table_info({_ident(body.table)})")
     target_cols = {r["name"] for r in cur.fetchall()}

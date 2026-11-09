@@ -115,6 +115,24 @@ def test_network_inside_transaction_reruns_outside(db):
     assert [r[0] for r in db.execute("SELECT note FROM logs ORDER BY id")] == ["truoc mang", "sau mang"]
 
 
+def test_more_than_100_params_are_inlined_safely(db):
+    db.executemany("INSERT INTO products (code, name) VALUES (?, ?)", [(f"P{i}", f"Ten {i}") for i in range(250)])
+    db.execute("INSERT INTO products (code, name) VALUES (?, ?)", ("O'Brien ?", "x'); DROP TABLE products; --"))
+    ids = [r[0] for r in db.execute("SELECT id FROM products").fetchall()]
+    q = f"SELECT COUNT(*) FROM products WHERE name != '?' AND id IN ({','.join('?' * len(ids))})"
+    assert db.execute(q, ids).fetchone()[0] == 251
+    codes = [f"P{i}" for i in range(150)] + ["O'Brien ?"]
+    q = f"SELECT name FROM products WHERE code IN ({','.join('?' * len(codes))}) ORDER BY id DESC LIMIT 1"
+    assert db.execute(q, codes).fetchone()[0] == "x'); DROP TABLE products; --"
+    assert db.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 251
+
+
+def test_inline_params_literals():
+    assert do_db.inline_params("SELECT ?, ?, ?, ?, '?'", [None, 1.5, b"\x01", "a'b"]) == "SELECT NULL, 1.5, X'01', 'a''b', '?'"
+    with pytest.raises(sqlite3.ProgrammingError):
+        do_db.inline_params("SELECT ?", [])
+
+
 def test_executemany_and_fetchmany(db):
     db.executemany("INSERT INTO products (code, stock) VALUES (?, ?)", [("A", 1), ("B", 2), ("C", 3)])
     cur = db.execute("SELECT code FROM products ORDER BY code")

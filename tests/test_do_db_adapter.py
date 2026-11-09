@@ -96,6 +96,25 @@ def test_success_commits(db):
     assert row["note"] == "ok" and row["data"] == b"\x00\x01"
 
 
+def test_network_inside_transaction_reruns_outside(db):
+    calls = []
+
+    def handler():
+        conn = do_db.connect()
+        conn.execute("INSERT INTO logs (note) VALUES ('truoc mang')")
+        calls.append(do_db.in_transaction())
+        try:
+            do_db.guard_network()  # nhu httpx.Client.send da duoc va tren Cloudflare
+        except Exception:  # code nghiep vu hay bat Exception -> NeedsNetwork khong bi nuot
+            pytest.fail("NeedsNetwork khong duoc bi except Exception bat")
+        conn.execute("INSERT INTO logs (note) VALUES ('sau mang')")
+        return "ok"
+
+    assert do_db.run_in_transaction(handler) == "ok"
+    assert calls == [True, False]  # lan 1 trong transaction (bi hoan tac), lan 2 ngoai transaction
+    assert [r[0] for r in db.execute("SELECT note FROM logs ORDER BY id")] == ["truoc mang", "sau mang"]
+
+
 def test_executemany_and_fetchmany(db):
     db.executemany("INSERT INTO products (code, stock) VALUES (?, ?)", [("A", 1), ("B", 2), ("C", 3)])
     cur = db.execute("SELECT code FROM products ORDER BY code")

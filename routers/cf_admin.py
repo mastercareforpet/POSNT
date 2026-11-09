@@ -72,6 +72,54 @@ def import_chunk(body: ImportChunk, user=Depends(_admin_auth)):
     return {"table": body.table, "inserted": len(body.rows), "dropped_columns": dropped}
 
 
+@router.get("/selftest")
+async def selftest(user=Depends(_admin_auth)):
+    """Kiem tra nhanh moi truong Cloudflare: goi mang kieu async (httpx) va kieu dong bo (urllib)."""
+    import time
+    out = {}
+    t = time.time()
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get("https://www.cloudflare.com/cdn-cgi/trace")
+        out["httpx_async"] = f"OK {r.status_code} ({time.time() - t:.2f}s)"
+    except Exception as e:  # noqa: BLE001
+        out["httpx_async"] = f"LOI {type(e).__name__}: {e}"
+    t = time.time()
+    try:
+        import urllib.request
+        with urllib.request.urlopen("https://www.cloudflare.com/cdn-cgi/trace", timeout=15) as resp:
+            out["urllib_sync"] = f"OK {resp.status} ({time.time() - t:.2f}s)"
+    except Exception as e:  # noqa: BLE001
+        out["urllib_sync"] = f"LOI {type(e).__name__}: {e}"
+    try:
+        import httpx
+        with httpx.Client(timeout=15) as client:
+            r = client.get("https://www.cloudflare.com/cdn-cgi/trace")
+        out["httpx_sync"] = f"OK {r.status_code}"
+    except Exception as e:  # noqa: BLE001
+        out["httpx_sync"] = f"LOI {type(e).__name__}: {e}"
+    return out
+
+
+@router.get("/selftest-sync")
+def selftest_sync(user=Depends(_admin_auth)):
+    """Endpoint `def` (chay trong transaction cua Durable Object): ghi DB + goi mang dong bo bang httpx."""
+    import httpx
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("CREATE TABLE IF NOT EXISTS pos_cf_selftest (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT)")
+    cur.execute("INSERT INTO pos_cf_selftest (note) VALUES ('truoc khi goi mang')")
+    try:
+        r = httpx.get("https://www.cloudflare.com/cdn-cgi/trace", timeout=15)
+        net = f"OK {r.status_code}"
+    except Exception as e:  # noqa: BLE001
+        net = f"LOI {type(e).__name__}: {e}"
+    cur.execute("INSERT INTO pos_cf_selftest (note) VALUES ('sau khi goi mang')")
+    cur.execute("SELECT COUNT(*) FROM pos_cf_selftest")
+    return {"httpx_sync_trong_transaction": net, "so_dong": cur.fetchone()[0]}
+
+
 @router.get("/stats")
 def stats(user=Depends(_admin_auth)):
     conn = get_db()

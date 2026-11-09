@@ -222,14 +222,21 @@ def test_template_bait_file():
     assert "khoa_tiem.txt" in src, "File mồi phải lưu token vào khoa_tiem.txt"
 
 
-def test_tunnel_register_endpoint():
-    """Endpoint /api/tunnel/register cho phép máy chủ ngoài đăng ký live_tunnel_url mà không cần .cf_auth.json."""
+def test_tunnel_register_endpoint(monkeypatch):
+    """Endpoint /api/tunnel/register chỉ nhận yêu cầu có khóa X-Tunnel-Key đúng (chống chuyển hướng sang trang giả mạo)."""
     from fastapi.testclient import TestClient
     from server import app
     client = TestClient(app)
-    r_bad = client.post("/api/tunnel/register", json={"tunnel_url": "http://insecure.com"})
+    key = "k" * 32
+    monkeypatch.setenv("POS_TUNNEL_REGISTER_KEY", key)
+    r_nokey = client.post("/api/tunnel/register", json={"tunnel_url": "https://evil.example.com"})
+    assert r_nokey.status_code == 403
+    r_wrong = client.post("/api/tunnel/register", json={"tunnel_url": "https://evil.example.com"}, headers={"X-Tunnel-Key": "sai"})
+    assert r_wrong.status_code == 403
+    hdr = {"X-Tunnel-Key": key}
+    r_bad = client.post("/api/tunnel/register", json={"tunnel_url": "http://insecure.com"}, headers=hdr)
     assert r_bad.status_code == 400
-    r_ok = client.post("/api/tunnel/register", json={"tunnel_url": "https://test-dual.trycloudflare.com"})
+    r_ok = client.post("/api/tunnel/register", json={"tunnel_url": "https://test-dual.trycloudflare.com"}, headers=hdr)
     assert r_ok.status_code == 200
     assert r_ok.json().get("ok") is True
     r_status = client.get("/api/tunnel/status")

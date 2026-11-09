@@ -31,15 +31,29 @@ DEPS = [
 PYODIDE_INDEX = "https://index.pyodide.org/0.28.3"
 
 
+def _write_if_changed(dst: Path, data: bytes):
+    if dst.exists() and dst.read_bytes() == data:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(data)
+
+
 def build_src():
-    if SRC.exists():
-        shutil.rmtree(SRC)
-    SRC.mkdir(parents=True)
-    shutil.copy2(CF / "entry.py", SRC / "entry.py")
+    """Ghi de tung file (khong xoa ca thu muc) de `wrangler dev` tu nap lai khi code doi."""
+    SRC.mkdir(parents=True, exist_ok=True)
+    wanted = {SRC / "entry.py": CF / "entry.py"}
     for f in APP_FILES:
-        shutil.copy2(ROOT / f, SRC / f)
+        wanted[SRC / f] = ROOT / f
     for d in APP_DIRS:
-        shutil.copytree(ROOT / d, SRC / d, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for p in (ROOT / d).rglob("*.py"):
+            if "__pycache__" not in p.parts:
+                wanted[SRC / p.relative_to(ROOT)] = p
+    for dst, src in wanted.items():
+        _write_if_changed(dst, src.read_bytes())
+    keep = set(wanted) | {SRC / "cf_files.py"}
+    for p in list(SRC.rglob("*.py")):
+        if p not in keep:
+            p.unlink()
     files = {}
     for rel in EMBED_FILES:
         p = ROOT / rel
@@ -48,10 +62,9 @@ def build_src():
     # Danh sach file js de server.py tinh cache-busting theo mtime (noi dung rong la du)
     for js in sorted((ROOT / "static" / "js").rglob("*.js")):
         files.setdefault(js.relative_to(ROOT).as_posix(), "")
-    (SRC / "cf_files.py").write_text(
-        "# Tu sinh boi cloudflare/build.py - khong sua tay\nFILES = " + json.dumps(files, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    _write_if_changed(SRC / "cf_files.py", (
+        "# Tu sinh boi cloudflare/build.py - khong sua tay\nFILES = " + json.dumps(files, ensure_ascii=False) + "\n"
+    ).encode("utf-8"))
 
 
 def build_public():

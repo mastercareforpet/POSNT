@@ -1165,12 +1165,14 @@ def delete_leave(leave_id: int, user=Depends(require_permission(PERM))):
 
 @router.post("/leaves/sync-sheets")
 def sync_leaves_from_sheets(user=Depends(require_permission(PERM))):
-    import csv, io, urllib.request, re
+    import csv, io, re
+    import httpx
     url = "https://docs.google.com/spreadsheets/d/1F0h7NMbqkPBnacZHKM-9LupB83cPAx0myUcEIUbjsak/export?format=csv&gid=1879481422"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            content = resp.read().decode("utf-8", errors="ignore")
+        # httpx thay urllib: chay duoc ca tren may lan Cloudflare Workers
+        resp = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15, follow_redirects=True)
+        resp.raise_for_status()
+        content = resp.content.decode("utf-8", errors="ignore")
     except Exception as e:
         raise HTTPException(502, f"Không thể kết nối đến Google Sheets: {e}")
 

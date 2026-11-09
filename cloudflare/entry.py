@@ -51,6 +51,21 @@ def _patch_no_threads():
     anyio.to_thread.run_sync = run_sync
 
 
+def _patch_sync_http_guard():
+    """httpx dong bo khong chay duoc trong transactionSync -> bao do_db chay lai ngoai transaction."""
+    import httpx
+
+    import do_db
+
+    orig_send = httpx.Client.send
+
+    def send(self, *args, **kwargs):
+        do_db.guard_network()
+        return orig_send(self, *args, **kwargs)
+
+    httpx.Client.send = send
+
+
 def _boot(env):
     if _BOOTED["app"] is not None:
         return _BOOTED["app"]
@@ -66,6 +81,7 @@ def _boot(env):
     _write_bundled_files()
     os.chdir(_WORKDIR)
     _patch_no_threads()
+    _patch_sync_http_guard()
     import server  # noqa: PLC0415 - init_db() chay o day, tao/nang cap bang trong Durable Object
 
     _BOOTED["app"] = server.app

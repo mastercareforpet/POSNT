@@ -38,6 +38,27 @@ class RollbackRequested(Exception):
         self.result = result
 
 
+class NeedsNetwork(BaseException):
+    """Nem ra khi code goi mang dong bo BEN TRONG transaction (Workers khong cho phep).
+
+    La BaseException (khong phai Exception) de `except Exception` trong code nghiep vu
+    khong nuot mat -> run_in_transaction hoan tac roi chay lai ham NGOAI transaction.
+    """
+
+
+_IN_TX: contextvars.ContextVar = contextvars.ContextVar("pos_do_in_tx", default=False)
+
+
+def in_transaction() -> bool:
+    return bool(_IN_TX.get())
+
+
+def guard_network():
+    """Goi truoc moi lan goi mang dong bo (httpx sync) - xem cloudflare/entry.py."""
+    if _IN_TX.get():
+        raise NeedsNetwork("network call inside Durable Object transaction")
+
+
 def bind_storage(storage) -> None:
     global _STORAGE
     _STORAGE = storage
@@ -60,6 +81,7 @@ def run_in_transaction(fn, *args, **kwargs):
     _REQ["rollback"] = False
 
     def body():
+        token = _IN_TX.set(True)
         try:
             result = fn(*args, **kwargs)
             if _REQ["rollback"]:
@@ -69,16 +91,24 @@ def run_in_transaction(fn, *args, **kwargs):
             # Exception di qua JS (transactionSync) co the bi boc lai -> nho exception goc
             _LAST_PY_ERROR["exc"] = exc
             raise
+        finally:
+            _IN_TX.reset(token)
 
     _LAST_PY_ERROR["exc"] = None
     try:
         return storage.transactionSync(_make_callable(body))
     except RollbackRequested as rr:
         return rr.result
-    except Exception as e:  # loi JS boc Python exception -> lay lai exception goc
+    except NeedsNetwork:
+        _REQ["rollback"] = False
+        return fn(*args, **kwargs)  # da hoan tac -> chay lai ngoai transaction (moi lenh tu commit)
+    except BaseException as e:  # loi JS boc Python exception -> lay lai exception goc
         orig = _unwrap_js_error(e)
         if isinstance(orig, RollbackRequested):
             return orig.result
+        if isinstance(orig, NeedsNetwork):
+            _REQ["rollback"] = False
+            return fn(*args, **kwargs)
         if orig is not e:
             raise orig from None
         raise

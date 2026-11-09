@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import sqlite3
 import threading
 import time
@@ -805,6 +806,52 @@ def handle_callback_query(callback_query: dict) -> dict:
 
     return {"reply": "Thao tác hoàn tất.", "edit": True}
 
+def process_update(token: str, u: dict) -> None:
+    """Xu ly 1 update Telegram (tin nhan / bam nut). Dung chung cho polling (may tiem) va webhook (Cloudflare)."""
+    if "message" in u:
+        msg = u["message"]
+        chat_id = msg.get("chat", {}).get("id")
+        res = handle_message(msg)
+        if res.get("reply") and chat_id:
+            payload = {
+                "chat_id": chat_id,
+                "text": res["reply"],
+                "parse_mode": "Markdown"
+            }
+            if "inline_keyboard" in res:
+                payload["reply_markup"] = {"inline_keyboard": res["inline_keyboard"]}
+            elif "reply_keyboard" in res:
+                payload["reply_markup"] = res["reply_keyboard"]
+            elif is_admin(chat_id):
+                payload["reply_markup"] = MAIN_REPLY_KEYBOARD
+            send_telegram_api(token, "sendMessage", payload)
+
+    elif "callback_query" in u:
+        cb = u["callback_query"]
+        cb_id = cb.get("id")
+        cb_msg = cb.get("message", {})
+        chat_id = cb_msg.get("chat", {}).get("id")
+        msg_id = cb_msg.get("message_id")
+        res = handle_callback_query(cb)
+
+        send_telegram_api(token, "answerCallbackQuery", {
+            "callback_query_id": cb_id,
+            "text": res.get("reply", "") if res.get("alert") else "",
+            "show_alert": bool(res.get("alert"))
+        })
+
+        if res.get("edit") and chat_id and msg_id:
+            edit_payload = {
+                "chat_id": chat_id,
+                "message_id": msg_id,
+                "text": res.get("reply", ""),
+                "parse_mode": "Markdown"
+            }
+            if "inline_keyboard" in res:
+                edit_payload["reply_markup"] = {"inline_keyboard": res["inline_keyboard"]}
+            send_telegram_api(token, "editMessageText", edit_payload)
+
+
 def _polling_worker():
     logger.info("Telegram Bot Polling Worker started")
     offset = 0
@@ -827,49 +874,7 @@ def _polling_worker():
                         for u in updates:
                             update_id = u["update_id"]
                             offset = update_id + 1
-
-                            if "message" in u:
-                                msg = u["message"]
-                                chat_id = msg.get("chat", {}).get("id")
-                                res = handle_message(msg)
-                                if res.get("reply") and chat_id:
-                                    payload = {
-                                        "chat_id": chat_id,
-                                        "text": res["reply"],
-                                        "parse_mode": "Markdown"
-                                    }
-                                    if "inline_keyboard" in res:
-                                        payload["reply_markup"] = {"inline_keyboard": res["inline_keyboard"]}
-                                    elif "reply_keyboard" in res:
-                                        payload["reply_markup"] = res["reply_keyboard"]
-                                    elif is_admin(chat_id):
-                                        payload["reply_markup"] = MAIN_REPLY_KEYBOARD
-                                    send_telegram_api(token, "sendMessage", payload)
-
-                            elif "callback_query" in u:
-                                cb = u["callback_query"]
-                                cb_id = cb.get("id")
-                                cb_msg = cb.get("message", {})
-                                chat_id = cb_msg.get("chat", {}).get("id")
-                                msg_id = cb_msg.get("message_id")
-                                res = handle_callback_query(cb)
-
-                                send_telegram_api(token, "answerCallbackQuery", {
-                                    "callback_query_id": cb_id,
-                                    "text": res.get("reply", "") if res.get("alert") else "",
-                                    "show_alert": bool(res.get("alert"))
-                                })
-
-                                if res.get("edit") and chat_id and msg_id:
-                                    edit_payload = {
-                                        "chat_id": chat_id,
-                                        "message_id": msg_id,
-                                        "text": res.get("reply", ""),
-                                        "parse_mode": "Markdown"
-                                    }
-                                    if "inline_keyboard" in res:
-                                        edit_payload["reply_markup"] = {"inline_keyboard": res["inline_keyboard"]}
-                                    send_telegram_api(token, "editMessageText", edit_payload)
+                            process_update(token, u)
                 elif resp.status_code in (401, 404):
                     logger.warning(f"Telegram Bot Token invalid: HTTP {resp.status_code}")
                     _stop_event.wait(10.0)
@@ -881,6 +886,8 @@ def _polling_worker():
 
 def start_telegram_bot_service():
     global _polling_thread
+    if os.environ.get("POS_RUNTIME") == "cloudflare":
+        return  # Cloudflare: khong co thread, bot nhan tin qua webhook (/api/telegram/webhook)
     if _polling_thread and _polling_thread.is_alive():
         return
     _stop_event.clear()

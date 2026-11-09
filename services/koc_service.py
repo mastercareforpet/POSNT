@@ -209,9 +209,10 @@ def calc_koc_commission(videos: List[dict], rules: dict) -> dict:
 def download_sheet_xlsx_bytes(sheet_url_or_id: str) -> Tuple[str, bytes]:
     sheet_id = extract_sheet_id(sheet_url_or_id)
     export_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx"
-    req = urllib.request.Request(export_url, headers={"User-Agent": "Mozilla/5.0"})
-    data = urllib.request.urlopen(req, timeout=45).read()
-    return sheet_id, data
+    # httpx thay urllib: chay duoc ca tren may lan Cloudflare Workers (urllib khong co socket tren Workers)
+    resp = httpx.get(export_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=45, follow_redirects=True)
+    resp.raise_for_status()
+    return sheet_id, resp.content
 
 
 def inspect_workbook_tabs(xlsx_bytes: bytes) -> List[dict]:

@@ -467,7 +467,17 @@ def get_active_live_tunnel_url() -> str:
 
 @app.post("/api/tunnel/register", include_in_schema=False)
 async def register_tunnel(request: Request):
-    """Máy chủ Windows gọi endpoint này để đăng ký link Tunnel trực tiếp lên Vercel/D1 mà không cần file .cf_auth.json."""
+    """Máy chủ Windows gọi endpoint này để đăng ký link Tunnel trực tiếp lên Vercel/D1 mà không cần file .cf_auth.json.
+
+    Bảo mật: trang chủ "/" sẽ chuyển hướng (307) sang link đăng ký ở đây, nên BẮT BUỘC có header
+    X-Tunnel-Key khớp biến môi trường POS_TUNNEL_REGISTER_KEY. Chưa đặt khóa -> từ chối mọi yêu cầu
+    (trước đây ai cũng gọi được -> kẻ lạ có thể chuyển hướng khách sang trang giả mạo).
+    """
+    import hmac
+    expected = os.environ.get("POS_TUNNEL_REGISTER_KEY") or ""
+    given = request.headers.get("x-tunnel-key") or ""
+    if len(expected) < 24 or not hmac.compare_digest(expected, given):
+        raise HTTPException(status_code=403, detail="Thiếu hoặc sai khóa đăng ký tunnel")
     try:
         payload = await request.json()
     except Exception:
@@ -634,5 +644,7 @@ for _r in (
 
 if os.environ.get("POS_RUNTIME") == "cloudflare" or os.environ.get("POS_DB_BACKEND") in ("do", "do_fake"):
     from routers.cf_admin import router as cf_admin_router
+    from routers.telegram_webhook import router as telegram_webhook_router
     app.include_router(cf_admin_router)  # tu kiem tra quyen (khoa nhap du lieu hoac owner)
+    app.include_router(telegram_webhook_router)  # webhook tu xac thuc bang secret token cua Telegram
  

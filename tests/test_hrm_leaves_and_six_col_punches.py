@@ -211,14 +211,11 @@ def test_api_leaves_sync_sheets(sample_staff):
     )
 
     class MockResp:
-        def read(self):
-            return csv_mock.encode("utf-8")
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
+        content = csv_mock.encode("utf-8")
+        def raise_for_status(self):
             pass
 
-    with mock.patch("urllib.request.urlopen", return_value=MockResp()):
+    with mock.patch("httpx.get", return_value=MockResp()):
         res = client.post("/api/hrm/leaves/sync-sheets")
         assert res.status_code == 200
         data = res.json()

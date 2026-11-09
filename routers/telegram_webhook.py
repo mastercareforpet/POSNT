@@ -16,8 +16,9 @@ from services import telegram_bot as tg
 router = APIRouter(prefix="/api/telegram", tags=["Telegram webhook"])
 
 
-@router.post("/webhook")
+@router.post("/webhook", include_in_schema=False)
 async def telegram_webhook(request: Request):
+    # Cong khai voi Internet (Telegram goi vao) nhung bat buoc header secret token -> 403 neu sai.
     secret = tg.get_telegram_setting("telegram_webhook_secret")
     given = request.headers.get("x-telegram-bot-api-secret-token") or ""
     if not secret or not hmac.compare_digest(secret, given):

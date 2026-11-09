@@ -30,6 +30,8 @@ def _admin_auth(request: Request, user=Depends(get_optional_user)):
         return {"role": "owner", "via": "import_key"}
     if user and user.get("role") == "owner":
         return user
+    if not user:
+        raise HTTPException(status_code=401, detail="Chua dang nhap (hoac thieu khoa nhap du lieu)")
     raise HTTPException(status_code=403, detail="Can khoa nhap du lieu hoac tai khoan chu tiem")
 
 _IDENT_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")

@@ -1,0 +1,9 @@
+name = "pos-workers-spike"
+main = "src/entry.py"
+compatibility_date = "2026-08-27"
+compatibility_flags = ["python_workers"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pos-spike-db"
+database_id = "00000000-0000-0000-0000-000000000000"

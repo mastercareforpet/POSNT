@@ -119,10 +119,109 @@ def _build_app():
     return app
 
 
+_DO_APP = None
+
+
+def _patch_no_threads():
+    """Workers khong co thread: cho endpoint `def` chay thang tren event loop."""
+    import anyio.to_thread
+
+    async def run_sync(func, *args, abandon_on_cancel=False, cancellable=None, limiter=None):
+        return func(*args)
+
+    anyio.to_thread.run_sync = run_sync
+
+
+def _build_do_app():
+    """App chay BEN TRONG Durable Object: endpoint `def` dong bo + SQL dong bo."""
+    _patch_no_threads()
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    state = {"sql": None, "storage": None}
+
+    def rows(cur):
+        arr = cur.toArray()
+        arr = arr.to_py() if hasattr(arr, "to_py") else list(arr)
+        return [r.to_py() if hasattr(r, "to_py") else (dict(r) if not isinstance(r, dict) else r) for r in arr]
+
+    @app.get("/do/setup")
+    def setup():
+        sql = state["sql"]
+        sql.exec("CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, stock REAL)")
+        sql.exec("CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT)")
+        sql.exec("INSERT INTO products (code, stock) VALUES (?, ?)", "SP01", 10)
+        last = rows(sql.exec("SELECT last_insert_rowid() AS id"))[0]["id"]
+        return {"last_insert_rowid": last, "products": rows(sql.exec("SELECT * FROM products"))}
+
+    @app.post("/do/sell")
+    def sell(fail: int = 0):
+        sql = state["sql"]
+        storage = state["storage"]
+
+        def tx():
+            sql.exec("UPDATE products SET stock = stock - 2 WHERE code = 'SP01'")
+            sql.exec("INSERT INTO logs (note) VALUES (?)", "ban 2")
+            if fail:
+                raise ValueError("loi gia lap giua chung")
+            return "ok"
+
+        from pyodide.ffi import create_proxy
+        try:
+            res = storage.transactionSync(create_proxy(tx))
+        except Exception as e:  # noqa: BLE001
+            res = f"rollback: {e}"
+        return {"result": res, "products": rows(sql.exec("SELECT code, stock FROM products")),
+                "logs": rows(sql.exec("SELECT COUNT(*) AS n FROM logs"))[0]["n"]}
+
+    @app.get("/do/pragma")
+    def pragma():
+        out = {}
+        for p in ["PRAGMA foreign_keys = ON", "PRAGMA journal_mode = WAL", "PRAGMA busy_timeout = 30000",
+                  "PRAGMA table_info(products)", "PRAGMA index_list(products)"]:
+            try:
+                out[p] = rows(state["sql"].exec(p))
+            except Exception as e:  # noqa: BLE001
+                out[p] = f"ERR {e}"
+        return out
+
+    @app.get("/do/err")
+    def err():
+        raise HTTPException(status_code=400, detail="loi nghiep vu")
+
+    return app, state
+
+
+try:
+    from workers import DurableObject
+except ImportError:  # pragma: no cover
+    DurableObject = object
+
+
+class PosStore(DurableObject):
+    def __init__(self, ctx, env):
+        super().__init__(ctx, env)
+        self.ctx = ctx
+        self.env = env
+
+    async def fetch(self, request):
+        global _DO_APP
+        from workers import asgi
+        if _DO_APP is None:
+            _DO_APP = _build_do_app()
+        app, state = _DO_APP
+        state["sql"] = self.ctx.storage.sql
+        state["storage"] = self.ctx.storage
+        return await asgi.fetch(app, request, self.env)
+
+
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         global _APP
         from workers import asgi
+        if "/do/" in request.url:
+            stub = self.env.POS.get(self.env.POS.idFromName("mcare"))
+            return await stub.fetch(request.js_object)
         if _APP is None:
             _APP = _build_app()
         return await asgi.fetch(_APP, request, self.env, self.ctx)

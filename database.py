@@ -611,6 +611,16 @@ def get_db_path():
     return os.path.join(data_dir, "pos.db")
 
 def get_db():
+    # Cloudflare Durable Object (SQLite dong bo). "do_fake" = mo phong tren may de chay pytest.
+    backend = os.environ.get("POS_DB_BACKEND")
+    if backend in ("do", "do_fake"):
+        import do_db
+        if backend == "do_fake":
+            path = get_db_path()
+            if not do_db.is_bound() or getattr(do_db.current_storage(), "path", None) != path:
+                do_db.bind_storage(do_db.FakeDOStorage(path))
+        return do_db.connect()
+
     d1_worker_url = os.environ.get("CF_D1_WORKER_URL")
     d1_db_id = os.environ.get("CF_D1_DATABASE_ID")
     if d1_worker_url or (d1_db_id and os.environ.get("CF_ACCOUNT_ID") and os.environ.get("CF_API_TOKEN")):

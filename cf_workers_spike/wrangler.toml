@@ -3,6 +3,14 @@ main = "src/entry.py"
 compatibility_date = "2026-08-27"
 compatibility_flags = ["python_workers"]
 
+[[durable_objects.bindings]]
+name = "POS"
+class_name = "PosStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PosStore"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "pos-spike-db"

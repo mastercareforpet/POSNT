@@ -1,0 +1,24 @@
+# POS chay tren Cloudflare Workers + Durable Object (SQLite).
+# Moi tiem = 1 Worker rieng (doi `name` va POS_STORE), du lieu nam trong Durable Object cua Worker do.
+name = "pos-mcare"
+main = "src/entry.py"
+compatibility_date = "2026-08-27"
+compatibility_flags = ["python_workers"]
+
+# File tinh (js/css/anh) tra thang tu mang Cloudflare, khong qua Python
+[assets]
+directory = "public"
+binding = "ASSETS"
+
+[[durable_objects.bindings]]
+name = "POS"
+class_name = "PosStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PosStore"]
+
+[vars]
+POS_STORE = "main"
+
+# Bi mat (khong ghi vao file): npx wrangler secret put POS_JWT_SECRET

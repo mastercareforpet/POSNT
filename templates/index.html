@@ -172,6 +172,76 @@
             }
         }
 
+        /* ==================== MÀN BÁN HÀNG (POS) KIỂU APP ĐIỆN THOẠI ==================== */
+        @media (max-width: 767px) {
+            /* Thanh công cụ: hàng 1 = ô tìm hàng full ngang, hàng 2 = hóa đơn + nút (vuốt ngang) */
+            #tab-pos > header {
+                height: auto !important;
+                flex-wrap: wrap;
+                padding: 8px 10px !important;
+                gap: 8px !important;
+            }
+            #tab-pos > header > div:first-child {
+                order: 1;
+                width: 100% !important;
+                flex: 1 1 100%;
+            }
+            #tab-pos #invoice-tabs-bar {
+                order: 2;
+                flex: 0 1 auto;
+                max-width: 45%;
+                min-width: 0;
+                padding: 0 !important;
+            }
+            #tab-pos > header > div:last-child {
+                order: 3;
+                flex: 1 1 0;
+                min-width: 0;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                scrollbar-width: none;
+                padding-bottom: 2px;
+            }
+            #tab-pos > header > div:last-child::-webkit-scrollbar { display: none; }
+            #tab-pos > header > div:last-child > * { flex-shrink: 0; }
+
+            /* Nội dung: 1 cột cuộn dọc — giỏ hàng trước, khách hàng & thanh toán sau */
+            #tab-pos > main {
+                flex-direction: column;
+                padding-bottom: 0 !important; /* khung đã kết thúc phía trên thanh menu dưới */
+                overflow-y: auto !important;
+                -webkit-overflow-scrolling: touch;
+            }
+            #tab-pos > main > section {
+                flex: 0 0 auto;
+                width: 100%;
+                padding: 8px !important;
+                overflow: visible !important;
+            }
+            #tab-pos > main > section .cart-grid-header { display: none !important; }
+            #tab-pos #cart-items-container {
+                flex: 0 0 auto;
+                min-height: 72px;
+                max-height: none;
+                overflow: visible !important;
+                padding-right: 0 !important;
+            }
+            #tab-pos > main > aside {
+                width: 100% !important;
+                flex: 0 0 auto;
+                padding: 0 8px 8px !important;
+                overflow: visible !important;
+                justify-content: flex-start;
+            }
+            /* Nút THANH TOÁN luôn nằm sát đáy màn hình (trên thanh menu dưới) */
+            #tab-pos > main > aside > div:last-child {
+                position: sticky;
+                bottom: 0;
+                z-index: 5;
+                box-shadow: 0 -6px 16px rgba(15, 23, 42, 0.08);
+            }
+        }
+
         /* ==================== TAILWIND UI DESIGN SYSTEM TOKENS ==================== */
         .tui-card {
             background-color: #ffffff;
@@ -18401,6 +18471,57 @@ function toggleMobileSidebar(show) {
     }
 }
 window.toggleMobileSidebar = toggleMobileSidebar;
+</script>
+<style>
+    /* Thanh tab con trên điện thoại: vuốt ngang thay vì bóp chữ xuống từng dòng */
+    @media (max-width: 767px) {
+        .m-scroll-tabs {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            overflow-x: auto !important;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            max-width: 100%;
+        }
+        .m-scroll-tabs::-webkit-scrollbar { display: none; }
+        .m-scroll-tabs > * {
+            flex: 0 0 auto !important;
+            white-space: nowrap !important;
+        }
+    }
+</style>
+<script>
+    // Tự nhận diện thanh tab con bị bóp (≥3 nút nằm ngang, chữ bị xuống dòng) -> chuyển sang vuốt ngang.
+    (function () {
+        var mq = window.matchMedia('(max-width: 767px)');
+        function squeezed(btn) {
+            var lh = parseFloat(getComputedStyle(btn).lineHeight) || 16;
+            var txt = btn.querySelector('span') || btn;
+            return txt.getBoundingClientRect().height > lh * 1.6 || btn.scrollWidth > btn.clientWidth + 1;
+        }
+        function scan() {
+            if (!mq.matches) return;
+            var seen = new Set();
+            document.querySelectorAll('#main-content-area button').forEach(function (b) {
+                var p = b.parentElement;
+                if (!p || seen.has(p) || p.classList.contains('m-scroll-tabs') || b.offsetParent === null) return;
+                seen.add(p);
+                var cs = getComputedStyle(p);
+                if (cs.display.indexOf('flex') === -1 || cs.flexDirection !== 'row') return;
+                var kids = Array.prototype.filter.call(p.children, function (c) { return c.offsetParent !== null; });
+                if (kids.length < 3 || !kids.every(function (c) { return c.tagName === 'BUTTON'; })) return;
+                if (kids.some(squeezed)) p.classList.add('m-scroll-tabs');
+            });
+        }
+        var timer = null;
+        function later() { clearTimeout(timer); timer = setTimeout(scan, 150); }
+        window.addEventListener('load', function () {
+            scan();
+            new MutationObserver(later).observe(document.getElementById('main-content-area') || document.body,
+                { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+            window.addEventListener('resize', later);
+        });
+    })();
 </script>
 <script>
     // Cho phép cài POS thành app trên điện thoại (PWA). sw.js không lưu đệm dữ liệu.

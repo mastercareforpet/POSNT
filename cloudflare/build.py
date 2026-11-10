@@ -68,10 +68,14 @@ def build_src():
         if p.exists():
             files[rel] = p.read_text(encoding="utf-8")
     # Danh sach file js de server.py tinh cache-busting theo mtime (noi dung rong la du)
-    for js in sorted((ROOT / "static" / "js").rglob("*.js")):
+    js_files = sorted((ROOT / "static" / "js").rglob("*.js"))
+    for js in js_files:
         files.setdefault(js.relative_to(ROOT).as_posix(), "")
+    build_mtime = int(max((p.stat().st_mtime for p in js_files), default=0))
     _write_if_changed(SRC / "cf_files.py", (
-        "# Tu sinh boi cloudflare/build.py - khong sua tay\nFILES = " + json.dumps(files, ensure_ascii=False) + "\n"
+        "# Tu sinh boi cloudflare/build.py - khong sua tay\n"
+        f"BUILD_MTIME = {build_mtime}\n"
+        "FILES = " + json.dumps(files, ensure_ascii=False) + "\n"
     ).encode("utf-8"))
 
 
@@ -83,6 +87,19 @@ def build_public():
         dst = PUBLIC / "_tpl" / Path(rel).name
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dst)
+    # Cho trinh duyet giu file tinh 1 gio (sau do dung ban cu va cap nhat ngam) thay vi hoi lai
+    # tung file (~26 file JS/CSS) moi lan mo trang. JS da co ?v=<ban build> nen deploy moi van nhan ngay.
+    # Service worker cua PWA phai nam o goc "/" (Assets tra truc tiep, khong qua Python)
+    shutil.copy2(ROOT / "static" / "sw.js", PUBLIC / "sw.js")
+    (PUBLIC / "_headers").write_text(
+        "/sw.js\n"
+        "  Cache-Control: no-cache\n"
+        "/static/*\n"
+        "  Cache-Control: public, max-age=3600, stale-while-revalidate=86400\n"
+        "/_tpl/*\n"
+        "  Cache-Control: no-store\n",
+        encoding="utf-8",
+    )
 
 
 def build_deps():

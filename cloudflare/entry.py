@@ -50,11 +50,16 @@ async def _load_templates_from_assets(env):
 def _write_bundled_files():
     """Chep templates/ va cac file can doc bang open() vao bo nho (MEMFS) cua Pyodide."""
     import cf_files
+    # Giu mtime co dinh theo ban build: neu khong, moi lan Durable Object khoi dong lai thi
+    # ma cache-busting (?v=) cua JS doi -> trinh duyet phai tai lai toan bo JS (rat cham).
+    build_mtime = getattr(cf_files, "BUILD_MTIME", 0)
     for rel, content in cf_files.FILES.items():
         path = os.path.join(_WORKDIR, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
+        if build_mtime:
+            os.utime(path, (build_mtime, build_mtime))
 
 
 def _patch_no_threads():
@@ -79,6 +84,46 @@ def _patch_sync_http_guard():
     httpx.Client.send = send
 
 
+# Doi ten co (v2) khi muon ap lai mat khau ban dau moi tu secrets-*.txt
+_PW_FLAG = "admin_initial_pw_applied_v2"
+
+
+def _apply_initial_admin_password_once():
+    """Dat mat khau admin = POS_ADMIN_INITIAL_PASSWORD dung 1 lan cho moi tiem.
+
+    Ban dau entry.py quen chuyen bien nay vao app -> admin nhan mat khau ngau nhien, khong ai biet.
+    Danh dau trong bang rieng pos_cf_meta (cong cu nap du lieu khong dong toi) de sau khi nap du lieu
+    that hoac anh doi mat khau thi khong bi ghi de lai.
+    """
+    pw = os.environ.get("POS_ADMIN_INITIAL_PASSWORD") or ""
+    print(f"[pos-boot] initial admin pw present={bool(pw)} len={len(pw)}")
+    if not pw:
+        return
+    import do_db
+    from passlib.context import CryptContext
+
+    def _apply():
+        conn = do_db.connect()
+        cur = conn.cursor()
+        cur.execute("CREATE TABLE IF NOT EXISTS pos_cf_meta (key TEXT PRIMARY KEY, value TEXT)")
+        cur.execute("SELECT value FROM pos_cf_meta WHERE key=?", (_PW_FLAG,))
+        if cur.fetchone():
+            print("[pos-boot] admin pw already applied, skip")
+            return
+        ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+        pw_hash = ctx.hash(pw)
+        cur.execute("UPDATE staff SET password_hash=?, is_active=1 WHERE username='admin'", (pw_hash,))
+        # Go khoa tam do cac lan dang nhap sai truoc do
+        cur.execute("DELETE FROM login_attempts WHERE username='admin' AND success=0")
+        cur.execute("SELECT password_hash, is_active FROM staff WHERE username='admin'")
+        rows = cur.fetchall()
+        ok = [bool(r[1]) and ctx.verify(pw, r[0]) for r in rows]
+        print(f"[pos-boot] admin rows={len(rows)} verify={ok}")
+        cur.execute("INSERT INTO pos_cf_meta (key, value) VALUES (?, '1')", (_PW_FLAG,))
+
+    do_db.run_in_transaction(_apply)
+
+
 def _boot(env):
     if _BOOTED["app"] is not None:
         return _BOOTED["app"]
@@ -86,7 +131,7 @@ def _boot(env):
     os.environ["POS_RUNTIME"] = "cloudflare"
     os.environ["POS_DISABLE_BACKGROUND"] = "1"
     os.environ["POS_DB_PATH"] = os.path.join(_WORKDIR, "data", "unused.db")
-    for name in ("POS_JWT_SECRET", "POS_IMPORT_KEY"):
+    for name in ("POS_JWT_SECRET", "POS_IMPORT_KEY", "POS_ADMIN_INITIAL_PASSWORD"):
         val = _env_str(env, name)
         if val:
             os.environ[name] = val
@@ -97,6 +142,7 @@ def _boot(env):
     _patch_sync_http_guard()
     import server  # noqa: PLC0415 - init_db() chay o day, tao/nang cap bang trong Durable Object
 
+    _apply_initial_admin_password_once()
     _BOOTED["app"] = server.app
     return server.app
 

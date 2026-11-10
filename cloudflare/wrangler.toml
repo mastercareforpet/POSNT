@@ -4,6 +4,9 @@ name = "pos-mcare"
 main = "src/entry.py"
 compatibility_date = "2026-08-27"
 compatibility_flags = ["python_workers"]
+# Chay tren ten mien rieng (mcare/petnt.mastercareforpet.com qua `deploy --domain`), khong dung workers.dev
+workers_dev = false
+preview_urls = false
 
 # File tinh (js/css/anh) tra thang tu mang Cloudflare, khong qua Python
 [assets]

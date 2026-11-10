@@ -2,10 +2,14 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="MasterCare">
     <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#ffffff">
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/img/app/apple-touch-icon.png">
     <title>POS KiotViet Offline</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%230284c7%22 stroke-width=%222%22><polygon points=%2213 2 3 14 12 14 11 22 21 10 12 10 13 2%22/></svg>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -148,6 +152,23 @@
             /* Bảng dữ liệu tự động cuộn ngang mượt */
             .overflow-x-auto, table {
                 -webkit-overflow-scrolling: touch;
+            }
+            /* iPhone (tai thỏ / thanh vuốt) khi mở như app: chừa vùng an toàn để nút không bị che */
+            body {
+                padding-top: env(safe-area-inset-top);
+                padding-left: env(safe-area-inset-left);
+                padding-right: env(safe-area-inset-right);
+            }
+            #mobile-main-bottom-nav {
+                height: calc(3.5rem + env(safe-area-inset-bottom)) !important;
+                padding-bottom: env(safe-area-inset-bottom);
+            }
+            main, .tab-pane, #tab-content-area, .content-container, #main-content-area {
+                padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)) !important;
+            }
+            /* Ô nhập 16px để iPhone không tự phóng to màn hình khi bấm vào */
+            input, select, textarea {
+                font-size: 16px !important;
             }
         }
 
@@ -18380,6 +18401,14 @@ function toggleMobileSidebar(show) {
     }
 }
 window.toggleMobileSidebar = toggleMobileSidebar;
+</script>
+<script>
+    // Cho phép cài POS thành app trên điện thoại (PWA). sw.js không lưu đệm dữ liệu.
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+            navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+        });
+    }
 </script>
 </body>
 </html>

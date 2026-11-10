@@ -516,6 +516,14 @@ def tunnel_status():
     active_url = get_active_live_tunnel_url()
     return {"live_tunnel_url": active_url, "is_online": bool(active_url)}
 
+@app.get("/sw.js", include_in_schema=False)
+def service_worker():
+    """Service worker cua PWA phai nam o goc "/" de dieu khien ca app (tren Cloudflare do Assets tra)."""
+    from fastapi.responses import FileResponse
+    return FileResponse(find_resource_path(os.path.join("static", "sw.js")), media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request = None):
     if request is not None and request.query_params.get("cloud") != "1":
@@ -525,61 +533,76 @@ def index(request: Request = None):
             return RedirectResponse(url=live_tunnel, status_code=307)
     path = get_template_path()
     if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            html = f.read()
         branding = get_branding_settings()
         app_name = branding.get("app_name") or "⚡ POS Offline"
         shop_logo = branding.get("shop_logo") or ""
-
-        import re
-        # Inject app_name vào title và login-store-name
-        html = re.sub(r'<title>.*?</title>', f'<title>{app_name}</title>', html, count=1)
-        html = re.sub(
-            r'(<div\s+id="login-store-name"[^>]*>)(.*?)(</div>)',
-            rf'\g<1>{app_name}\g<3>',
-            html,
-            count=1
-        )
-
-        if shop_logo:
-            # Ẩn icon mặc định và hiện logo
-            html = re.sub(
-                r'(<span\s+id="login-store-icon"[^>]*style=")([^"]*)(")',
-                r'\g<1>display:none;\g<2>\g<3>',
-                html,
-                count=1
-            )
-            html = re.sub(
-                r'(<img\s+id="login-store-logo"[^>]*src=")([^"]*)("[^>]*style=")([^"]*)(")',
-                rf'\g<1>{shop_logo}\g<3>display:block;max-height:64px;max-width:200px;object-fit:contain\g<5>',
-                html,
-                count=1
-            )
-
-        # Inject thông tin phiên bản động & Tự động làm mới cache (Cache-Busting)
         v_info = get_app_version_info()
-        ver_text = f"{v_info['version']} • {v_info['build_date']}"
-        short_ver = v_info['short_version']
-
-        # ponytail: tu dong bust cache trinh duyet bang mtime cao nhat cua static/js
-        js_dir = find_resource_path(os.path.join("static", "js"))
-        try:
-            mtimes = [os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(js_dir) for f in fs if f.endswith(".js")]
-            latest_mtime = int(max(mtimes)) if mtimes else int(time.time())
-        except Exception:
-            latest_mtime = int(time.time())
-        cache_id = f"{v_info['commit_hash']}_{latest_mtime}"
-
-        html = re.sub(r'id="sidebar-version-tag"[^>]*>([^<]*)<', f'id="sidebar-version-tag">{ver_text}<', html)
-        html = re.sub(r'id="sidebar-version-collapsed"[^>]*>([^<]*)<', f'id="sidebar-version-collapsed" title="{v_info["version"]}">{short_ver}<', html)
-        html = re.sub(r'(\.js\?v=)[0-9a-zA-Z_]+', rf'\g<1>{cache_id}', html)
-
+        cache_id = f"{v_info['commit_hash']}_{_latest_js_mtime()}"
+        cache_key = (path, os.path.getmtime(path), app_name, shop_logo, cache_id, v_info["version"])
+        html = _index_html_cache.get(cache_key)
+        if html is None:
+            html = _render_index_html(path, app_name, shop_logo, v_info, cache_id)
+            _index_html_cache.clear()
+            _index_html_cache[cache_key] = html
         resp = HTMLResponse(content=html)
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         resp.headers["Pragma"] = "no-cache"
         resp.headers["Expires"] = "0"
         return resp
     return "<h1>UI template not found</h1>"
+
+
+# Trang chu ~1,4 MB: chay regex moi lan rat cham (nhat la tren Cloudflare/Pyodide) -> nho ban da dung.
+_index_html_cache: dict = {}
+
+
+def _latest_js_mtime():
+    """Tu dong bust cache trinh duyet bang mtime cao nhat cua static/js."""
+    js_dir = find_resource_path(os.path.join("static", "js"))
+    try:
+        mtimes = [os.path.getmtime(os.path.join(r, f)) for r, _, fs in os.walk(js_dir) for f in fs if f.endswith(".js")]
+        return int(max(mtimes)) if mtimes else int(time.time())
+    except Exception:
+        return int(time.time())
+
+
+def _render_index_html(path, app_name, shop_logo, v_info, cache_id):
+    import re
+
+    with open(path, "r", encoding="utf-8") as f:
+        html = f.read()
+
+    # Inject app_name vào title và login-store-name
+    html = re.sub(r'<title>.*?</title>', f'<title>{app_name}</title>', html, count=1)
+    html = re.sub(
+        r'(<div\s+id="login-store-name"[^>]*>)(.*?)(</div>)',
+        rf'\g<1>{app_name}\g<3>',
+        html,
+        count=1
+    )
+
+    if shop_logo:
+        # Ẩn icon mặc định và hiện logo
+        html = re.sub(
+            r'(<span\s+id="login-store-icon"[^>]*style=")([^"]*)(")',
+            r'\g<1>display:none;\g<2>\g<3>',
+            html,
+            count=1
+        )
+        html = re.sub(
+            r'(<img\s+id="login-store-logo"[^>]*src=")([^"]*)("[^>]*style=")([^"]*)(")',
+            rf'\g<1>{shop_logo}\g<3>display:block;max-height:64px;max-width:200px;object-fit:contain\g<5>',
+            html,
+            count=1
+        )
+
+    # Inject thông tin phiên bản động & Tự động làm mới cache (Cache-Busting)
+    ver_text = f"{v_info['version']} • {v_info['build_date']}"
+    short_ver = v_info['short_version']
+    html = re.sub(r'id="sidebar-version-tag"[^>]*>([^<]*)<', f'id="sidebar-version-tag">{ver_text}<', html)
+    html = re.sub(r'id="sidebar-version-collapsed"[^>]*>([^<]*)<', f'id="sidebar-version-collapsed" title="{v_info["version"]}">{short_ver}<', html)
+    html = re.sub(r'(\.js\?v=)[0-9a-zA-Z_]+', rf'\g<1>{cache_id}', html)
+    return html
 
 @app.get("/pos", response_class=HTMLResponse)
 def pos_page():

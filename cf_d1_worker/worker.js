@@ -9,12 +9,13 @@ export default {
 
     // 1. Nhánh cầu nối cơ sở dữ liệu Cloudflare D1 (D1 Bridge)
     if (url.pathname === "/d1/query" || url.pathname === "/d1/batch") {
-      // Bao mat: cau noi nay chay SQL bat ky -> BAT BUOC co khoa bi mat. Chua dat khoa = tu choi tat ca.
-      if (!env.CF_D1_WORKER_SECRET || env.CF_D1_WORKER_SECRET.length < 24) {
+      // Bao mat: cau noi nay chay SQL bat ky -> BAT BUOC co khoa bi mat du dai. Chua dat khoa = tu choi tat ca.
+      const secret = env.CF_D1_WORKER_SECRET || "";
+      if (secret.length < 24) {
         return Response.json({ success: false, error: "D1 Bridge chua cau hinh CF_D1_WORKER_SECRET" }, { status: 503 });
       }
       const auth = request.headers.get("Authorization") || "";
-      if (auth !== `Bearer ${env.CF_D1_WORKER_SECRET}`) {
+      if (auth !== `Bearer ${secret}`) {
         return Response.json({ success: false, error: "Unauthorized D1 Bridge" }, { status: 401 });
       }
 

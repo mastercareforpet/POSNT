@@ -2250,8 +2250,11 @@
     function kocRulesSummaryText(r) {
         if (!r) return '';
         const deduct = Number(r.kpi_deduct_videos || 0);
+        const adj = Number(r.manual_adjust_videos || 0);
+        const grace = r.grace_days_prev_month !== undefined ? Number(r.grace_days_prev_month) : 5;
+        const adjTxt = adj !== 0 ? ` · Bù/trừ tổng: ${adj > 0 ? '+' + adj : adj} video` : '';
         const viral = Number(r.viral_bonus || 0) > 0 ? ` · Thưởng viral (≥${r.viral_min_views} view): +${pcMoney(r.viral_bonus)}/video` : '';
-        return `Mức view sàn: ≥${r.min_views || 200} view · Trừ KPI: ${deduct} video · Đơn giá: ${pcMoney(r.rate_per_video || 10000)}/video đạt${viral}`;
+        return `Mức view sàn: ≥${r.min_views ?? 200} view · Trừ KPI: ${deduct} video${adjTxt} · Du di tháng trước: ${grace} ngày · Đơn giá: ${pcMoney(r.rate_per_video ?? 10000)}/video đạt${viral}`;
     }
 
     async function ensureKocStaffLoaded() {
@@ -2325,12 +2328,23 @@
     }
     window.onSelectKocSource = onSelectKocSource;
 
+    function formatKocPubDate(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return '—';
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+            const [y, m, d] = s.slice(0, 10).split('-');
+            const hm = s.length >= 16 ? s.slice(11, 16) : '';
+            return `${d}/${m}/${y}${hm ? ' ' + hm : ''}`;
+        }
+        return s;
+    }
+
     function updateKocTopKpiCards() {
         const activeList = kocSelectedSourceId
             ? kocSources.filter(s => String(s.id) === String(kocSelectedSourceId))
             : kocSources;
 
-        let totalKoc = 0, totalVids = 0, totalViews = 0, qualVids = 0, payableVids = 0, underVids = 0, errVids = 0, pendingVids = 0, totalComm = 0;
+        let totalKoc = 0, totalVids = 0, totalViews = 0, autoQualVids = 0, manualVids = 0, qualVids = 0, payableVids = 0, underVids = 0, errVids = 0, exclVids = 0, pendingVids = 0, totalComm = 0;
         let minViewLabel = kocDefaultRules ? kocDefaultRules.min_views : 200;
 
         activeList.forEach(s => {
@@ -2338,10 +2352,13 @@
             totalKoc += Number(s.koc_count || st.unique_kocs || 0);
             totalVids += Number(st.total_videos || 0);
             totalViews += Number(st.total_views || 0);
+            autoQualVids += Number(st.auto_qualified_videos ?? st.qualified_videos ?? 0);
+            manualVids += Number(st.manual_approved_videos || 0);
             qualVids += Number(st.qualified_videos || 0);
             payableVids += Number(st.payable_videos || 0);
             underVids += Number(st.under_kpi_videos || 0);
             errVids += Number(st.error_videos || 0);
+            exclVids += Number(st.excluded_videos || 0);
             pendingVids += Number(st.pending_videos !== undefined ? st.pending_videos : Math.max(0, Number(st.total_videos || 0) - Number(st.qualified_videos || 0)));
             totalComm += Number(st.commission || 0);
             if (activeList.length === 1 && s.rules) minViewLabel = s.rules.min_views;
@@ -2352,9 +2369,17 @@
         document.getElementById('kpi-koc-total-views').textContent = `${totalViews.toLocaleString('vi-VN')} lượt xem`;
         document.getElementById('kpi-koc-min-view-label').textContent = `≥${minViewLabel}`;
         document.getElementById('kpi-koc-qualified-videos').textContent = qualVids.toLocaleString('vi-VN');
-        document.getElementById('kpi-koc-payable-videos').textContent = `Tính thưởng: ${payableVids.toLocaleString('vi-VN')} video`;
+        document.getElementById('kpi-koc-payable-videos').textContent = manualVids > 0
+            ? `Tính thưởng: ${payableVids.toLocaleString('vi-VN')} (${autoQualVids} view + ${manualVids} duyệt tay)`
+            : `Tính thưởng: ${payableVids.toLocaleString('vi-VN')} video`;
         document.getElementById('kpi-koc-under-videos').textContent = underVids.toLocaleString('vi-VN');
-        document.getElementById('kpi-koc-error-videos').textContent = `Lỗi/riêng tư: ${errVids}`;
+        const errEl = document.getElementById('kpi-koc-error-videos');
+        if (errEl) {
+            errEl.textContent = exclVids > 0
+                ? `Lỗi: ${errVids} · Loại trùng/cũ: ${exclVids}`
+                : `Lỗi/riêng tư: ${errVids}`;
+            errEl.className = exclVids > 0 ? 'text-xs text-rose-600 font-semibold mt-0.5' : 'text-xs text-slate-400 mt-0.5';
+        }
         document.getElementById('kpi-koc-commission').textContent = pcMoney(totalComm);
 
         const scanLbl = document.getElementById('lbl-koc-scan-pending');
@@ -2373,12 +2398,34 @@
         tbody.innerHTML = kocSources.map((s, idx) => {
             const st = s.stats || {};
             const r = s.rules || kocDefaultRules || {};
+            const sm = s.sync_meta || {};
+            const cm = s.column_mapping || {};
+            const vColUsed = sm.video_col || cm.video_col || '';
+            const manualApproved = Number(st.manual_approved_videos || 0);
+            const autoQual = Number(st.auto_qualified_videos ?? st.qualified_videos ?? 0);
+            const excludedCnt = Number(st.excluded_videos || 0);
+            const manualAdj = Number(r.manual_adjust_videos || 0);
             const staffOpts = '<option value="">-- Chưa gán NV --</option>' +
                 pcStaff.map(u => `<option value="${u.id}" ${u.id === s.staff_id ? 'selected' : ''}>${escapeHtml(u.employee_code ? '[' + u.employee_code + '] ' : '')}${escapeHtml(u.name)}</option>`).join('');
             const tabsInfo = [
-                s.koc_tab_name ? `KOC: ${s.koc_tab_name}` : '',
-                s.video_tab_name ? `View: ${s.video_tab_name}` : ''
+                s.koc_tab_name ? `Tab: ${s.koc_tab_name.trim()}` : '',
+                s.video_tab_name && s.video_tab_name !== s.koc_tab_name ? `View: ${s.video_tab_name.trim()}` : '',
+                vColUsed ? `Cột ${vColUsed}` : ''
             ].filter(Boolean).join(' · ') || 'Chưa chọn tab';
+
+            const rawLinksSub = (sm.dup_in_sheet > 0 && sm.raw_links > (st.total_videos || 0))
+                ? `<div class="text-[11px] text-slate-400 font-normal whitespace-nowrap" title="Trên Sheet có ${sm.raw_links} link, đã tự gộp ${sm.dup_in_sheet} link dán trùng">${sm.raw_links} link thô</div>`
+                : '';
+
+            const qualSub = manualApproved > 0
+                ? `<div class="text-[11px] text-sky-700 font-semibold">${autoQual} view + ${manualApproved} tay</div>`
+                : `<span class="text-xs text-slate-400 font-normal">(≥${r.min_views ?? 200})</span>`;
+            const underSub = excludedCnt > 0
+                ? `<div class="text-[11px] text-rose-600 font-semibold" title="Đã tự động loại video trùng kỳ trước / quá hạn tháng cũ">Loại: ${excludedCnt}</div>`
+                : '';
+            const deductSub = manualAdj !== 0
+                ? `<div class="text-[11px] font-bold ${manualAdj > 0 ? 'text-sky-700' : 'text-rose-600'}">${manualAdj > 0 ? '+' + manualAdj : manualAdj} tay</div>`
+                : '';
 
             return `<tr class="hover:bg-slate-50 ${String(s.id) === String(kocSelectedSourceId) ? 'bg-sky-50/40' : ''}">
                 <td class="p-2.5">
@@ -2387,24 +2434,25 @@
                     </div>
                     <div class="text-xs text-slate-500">${escapeHtml(tabsInfo)}${s.last_sync_at ? ' · Sync: ' + escapeHtml(s.last_sync_at.slice(5, 16)) : ''}</div>
                 </td>
-                <td class="p-2.5 font-mono font-bold text-slate-700">${escapeHtml(s.month)}</td>
+                <td class="p-2.5 font-mono font-bold text-slate-700 whitespace-nowrap">${escapeHtml(s.month)}</td>
                 <td class="p-2.5">
                     <select onchange="quickAssignKocStaff(${idx}, this.value)" class="border border-slate-300 rounded px-2 py-1 text-xs font-semibold text-slate-800 bg-white">
                         ${staffOpts}
                     </select>
                 </td>
                 <td class="p-2.5 text-center font-bold">${s.koc_count || 0}</td>
-                <td class="p-2.5 text-center font-mono font-bold">${st.total_videos || 0}</td>
-                <td class="p-2.5 text-center font-mono font-bold text-emerald-700">${st.qualified_videos || 0} <span class="text-xs text-slate-400 font-normal">(≥${r.min_views})</span></td>
-                <td class="p-2.5 text-center font-mono text-amber-700">${st.under_kpi_videos || 0}</td>
-                <td class="p-2.5 text-center font-mono text-slate-600">${r.kpi_deduct_videos || 0}</td>
+                <td class="p-2.5 text-center font-mono font-bold">${st.total_videos || 0}${rawLinksSub}</td>
+                <td class="p-2.5 text-center font-mono font-bold text-emerald-700">${st.qualified_videos || 0} ${qualSub}</td>
+                <td class="p-2.5 text-center font-mono text-amber-700">${st.under_kpi_videos || 0}${underSub}</td>
+                <td class="p-2.5 text-center font-mono text-slate-600">${r.kpi_deduct_videos || 0}${deductSub}</td>
                 <td class="p-2.5 text-center font-mono font-bold text-sky-700">${st.payable_videos || 0}</td>
-                <td class="p-2.5 text-right font-mono">${pcMoney(r.rate_per_video)}</td>
-                <td class="p-2.5 text-right font-mono font-bold text-sky-600">${pcMoney(st.commission)}</td>
+                <td class="p-2.5 text-right font-mono whitespace-nowrap">${pcMoney(r.rate_per_video)}</td>
+                <td class="p-2.5 text-right font-mono font-bold text-sky-600 whitespace-nowrap">${pcMoney(st.commission)}</td>
                 <td class="p-2.5 text-center whitespace-nowrap">
                     <button type="button" onclick="syncSingleKocSource(${s.id})" class="px-2 py-1 rounded text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer" title="Đồng bộ lại từ Google Sheet">🔄 Sync</button>
                     <button type="button" onclick="openKocRulesModal(${idx})" class="px-2 py-1 rounded text-xs font-bold ${s.custom_rules ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-600'} hover:bg-sky-200 cursor-pointer" title="Chỉnh công thức tính">${s.custom_rules ? '⚙️ Riêng' : '⚙️ Chung'}</button>
-                    <button type="button" onclick="openKocSourceModal(${s.id})" class="px-2 py-1 rounded text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer" title="Đổi link / đổi tab">✏️ Sửa</button>
+                    <button type="button" onclick="openKocSourceModal(${s.id})" class="px-2 py-1 rounded text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer" title="Đổi link / đổi tab / chọn cột lấy link">✏️ Sửa</button>
+                    <button type="button" onclick="deleteKocSourceDirect(${s.id}, '${escapeHtml(s.name)}')" class="px-2 py-1 rounded text-xs font-bold bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 cursor-pointer" title="Xóa dòng chiến dịch này">🗑️</button>
                 </td>
             </tr>`;
         }).join('');
@@ -2431,6 +2479,15 @@
     }
     window.quickAssignKocStaff = quickAssignKocStaff;
 
+    let kocCurrentVideos = [];
+    let kocCurrentProfiles = [];
+    let kocCurrentMinV = 200;
+    let kocVideoSort = 'views_desc';
+    let kocProfileSort = 'views_desc';
+    let kocSelectedVideoIds = new Set();
+    let kocLastClickedIdx = -1;
+    const kocCollator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
+
     function switchKocInnerView(view) {
         kocInnerView = view;
         const btnV = document.getElementById('btn-koc-view-videos');
@@ -2438,6 +2495,8 @@
         const paneV = document.getElementById('koc-pane-videos');
         const paneP = document.getElementById('koc-pane-profiles');
         const filterKpi = document.getElementById('koc-video-kpi-filter');
+        const sortSel = document.getElementById('koc-video-sort');
+        const toolsBar = document.getElementById('koc-manual-tools-bar');
 
         if (view === 'videos') {
             btnV.className = 'px-3 py-1.5 rounded-md text-xs font-bold bg-white text-slate-900 shadow-2xs cursor-pointer transition';
@@ -2445,12 +2504,16 @@
             paneV.classList.remove('hidden');
             paneP.classList.add('hidden');
             if (filterKpi) filterKpi.classList.remove('hidden');
+            if (sortSel) sortSel.classList.remove('hidden');
+            if (toolsBar) toolsBar.classList.remove('hidden');
         } else {
             btnP.className = 'px-3 py-1.5 rounded-md text-xs font-bold bg-white text-slate-900 shadow-2xs cursor-pointer transition';
             btnV.className = 'px-3 py-1.5 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer transition';
             paneP.classList.remove('hidden');
             paneV.classList.add('hidden');
             if (filterKpi) filterKpi.classList.add('hidden');
+            if (sortSel) sortSel.classList.add('hidden');
+            if (toolsBar) toolsBar.classList.add('hidden');
         }
     }
     window.switchKocInnerView = switchKocInnerView;
@@ -2460,6 +2523,372 @@
         kocSearchTimer = setTimeout(() => loadKocDetails(), 350);
     }
     window.debounceKocSearch = debounceKocSearch;
+
+    function getSortedKocVideos() {
+        const arr = [...kocCurrentVideos];
+        const stateRank = { manual_approved: 1, auto_qualified: 2, under_kpi: 3, error: 4, excluded_dup: 5, excluded_old: 6, manual_excluded: 7 };
+        arr.sort((a, b) => {
+            const va = Number(a.views || 0), vb = Number(b.views || 0);
+            const ua = String(a.koc_username || '').toLowerCase(), ub = String(b.koc_username || '').toLowerCase();
+            const pa = String(a.published_at || ''), pb = String(b.published_at || '');
+            if (kocVideoSort === 'views_asc') return va - vb || (a.id - b.id);
+            if (kocVideoSort === 'koc_zero_first') {
+                const za = ((a.koc_auto_qual || 0) + (a.koc_manual_qual || 0)) === 0 ? 0 : 1;
+                const zb = ((b.koc_auto_qual || 0) + (b.koc_manual_qual || 0)) === 0 ? 0 : 1;
+                if (za !== zb) return za - zb;
+                const c = kocCollator.compare(ua, ub);
+                if (c !== 0) return c;
+                return vb - va;
+            }
+            if (kocVideoSort === 'koc_az') {
+                const c = kocCollator.compare(ua, ub);
+                return c !== 0 ? c : (vb - va);
+            }
+            if (kocVideoSort === 'koc_za') {
+                const c = kocCollator.compare(ub, ua);
+                return c !== 0 ? c : (vb - va);
+            }
+            if (kocVideoSort === 'pub_desc') return pb.localeCompare(pa) || (vb - va);
+            if (kocVideoSort === 'pub_asc') {
+                if (!pa && pb) return 1;
+                if (pa && !pb) return -1;
+                return pa.localeCompare(pb) || (vb - va);
+            }
+            if (kocVideoSort === 'product_az') return kocCollator.compare(a.product_note || a.title || '', b.product_note || b.title || '') || (vb - va);
+            if (kocVideoSort === 'product_za') return kocCollator.compare(b.product_note || b.title || '', a.product_note || a.title || '') || (vb - va);
+            if (kocVideoSort === 'kpi_state') return (stateRank[a.kpi_state] || 9) - (stateRank[b.kpi_state] || 9) || (vb - va);
+            if (kocVideoSort === 'kpi_state_rev') return (stateRank[b.kpi_state] || 9) - (stateRank[a.kpi_state] || 9) || (va - vb);
+            return vb - va || (a.id - b.id);
+        });
+        return arr;
+    }
+
+    function syncKocSortIndicators() {
+        const sel = document.getElementById('koc-video-sort');
+        if (sel && Array.from(sel.options).some(o => o.value === kocVideoSort)) {
+            sel.value = kocVideoSort;
+        }
+        const map = {
+            koc: kocVideoSort === 'koc_zero_first' || kocVideoSort === 'koc_az' ? '↑' : (kocVideoSort === 'koc_za' ? '↓' : '↕'),
+            product: kocVideoSort === 'product_az' ? '↑' : (kocVideoSort === 'product_za' ? '↓' : '↕'),
+            pub: kocVideoSort === 'pub_desc' ? '↓' : (kocVideoSort === 'pub_asc' ? '↑' : '↕'),
+            views: kocVideoSort === 'views_desc' ? '↓' : (kocVideoSort === 'views_asc' ? '↑' : '↕'),
+            kpi: kocVideoSort === 'kpi_state' ? '↑' : (kocVideoSort === 'kpi_state_rev' ? '↓' : '↕'),
+        };
+        Object.entries(map).forEach(([k, sym]) => {
+            const el = document.getElementById(`koc-sort-ind-${k}`);
+            if (el) {
+                el.textContent = sym;
+                el.className = sym === '↕' ? 'text-slate-400' : 'text-sky-600 font-extrabold';
+            }
+        });
+    }
+
+    function onChangeKocSort(val) {
+        kocVideoSort = val || 'views_desc';
+        kocLastClickedIdx = -1;
+        syncKocSortIndicators();
+        renderKocVideosRows();
+    }
+    window.onChangeKocSort = onChangeKocSort;
+
+    function toggleKocHeaderSort(col) {
+        if (col === 'views') kocVideoSort = kocVideoSort === 'views_desc' ? 'views_asc' : 'views_desc';
+        else if (col === 'pub') kocVideoSort = kocVideoSort === 'pub_desc' ? 'pub_asc' : 'pub_desc';
+        else if (col === 'koc') kocVideoSort = kocVideoSort === 'koc_zero_first' ? 'koc_az' : (kocVideoSort === 'koc_az' ? 'koc_za' : 'koc_zero_first');
+        else if (col === 'product') kocVideoSort = kocVideoSort === 'product_az' ? 'product_za' : 'product_az';
+        else if (col === 'kpi') kocVideoSort = kocVideoSort === 'kpi_state' ? 'kpi_state_rev' : 'kpi_state';
+        kocLastClickedIdx = -1;
+        syncKocSortIndicators();
+        renderKocVideosRows();
+    }
+    window.toggleKocHeaderSort = toggleKocHeaderSort;
+
+    function toggleKocProfileSort(col) {
+        if (col === 'views') kocProfileSort = kocProfileSort === 'views_desc' ? 'views_asc' : 'views_desc';
+        else if (col === 'videos') kocProfileSort = kocProfileSort === 'videos_desc' ? 'videos_asc' : 'videos_desc';
+        else if (col === 'cast') kocProfileSort = kocProfileSort === 'cast_desc' ? 'cast_asc' : 'cast_desc';
+        else if (col === 'koc') kocProfileSort = kocProfileSort === 'koc_az' ? 'koc_za' : 'koc_az';
+        ['koc', 'cast', 'videos', 'views'].forEach(k => {
+            const el = document.getElementById(`koc-psort-${k}`);
+            if (!el) return;
+            const sym = kocProfileSort === `${k}_desc` || kocProfileSort === `${k}_za` ? '↓'
+                : (kocProfileSort === `${k}_asc` || kocProfileSort === `${k}_az` ? '↑' : '↕');
+            el.textContent = sym;
+            el.className = sym === '↕' ? 'text-slate-400' : 'text-sky-600 font-extrabold';
+        });
+        renderKocProfilesRows();
+    }
+    window.toggleKocProfileSort = toggleKocProfileSort;
+
+    function updateKocBulkSelectionUI() {
+        const grp = document.getElementById('koc-bulk-actions-group');
+        const cntEl = document.getElementById('koc-selected-count');
+        const chkAll = document.getElementById('koc-select-all-videos');
+        const n = kocSelectedVideoIds.size;
+        if (cntEl) cntEl.textContent = n;
+        if (grp) grp.classList.toggle('hidden', n === 0);
+        if (chkAll) {
+            const allChecked = kocCurrentVideos.length > 0 && kocCurrentVideos.every(v => kocSelectedVideoIds.has(v.id));
+            chkAll.checked = allChecked;
+            chkAll.indeterminate = n > 0 && !allChecked;
+        }
+    }
+
+    function onClickKocRowCheckbox(videoId, rowIdx, ev) {
+        const sorted = getSortedKocVideos();
+        const shouldSelect = ev.target.checked;
+        if (ev.shiftKey && kocLastClickedIdx >= 0 && kocLastClickedIdx < sorted.length) {
+            const from = Math.min(kocLastClickedIdx, rowIdx);
+            const to = Math.max(kocLastClickedIdx, rowIdx);
+            for (let i = from; i <= to; i++) {
+                if (shouldSelect) kocSelectedVideoIds.add(sorted[i].id);
+                else kocSelectedVideoIds.delete(sorted[i].id);
+            }
+            kocLastClickedIdx = rowIdx;
+            renderKocVideosRows();
+            return;
+        }
+        kocLastClickedIdx = rowIdx;
+        if (shouldSelect) kocSelectedVideoIds.add(videoId);
+        else kocSelectedVideoIds.delete(videoId);
+        updateKocBulkSelectionUI();
+    }
+    window.onClickKocRowCheckbox = onClickKocRowCheckbox;
+
+    function toggleSelectAllKocVideos(checked) {
+        if (checked) kocCurrentVideos.forEach(v => kocSelectedVideoIds.add(v.id));
+        else kocCurrentVideos.forEach(v => kocSelectedVideoIds.delete(v.id));
+        renderKocVideosRows();
+    }
+    window.toggleSelectAllKocVideos = toggleSelectAllKocVideos;
+
+    function clearKocSelectedVideos() {
+        kocSelectedVideoIds.clear();
+        kocLastClickedIdx = -1;
+        renderKocVideosRows();
+    }
+    window.clearKocSelectedVideos = clearKocSelectedVideos;
+
+    function computeLocalKpiState(v, nextManualKpi) {
+        const mk = Number(nextManualKpi || 0);
+        const minV = Number(v.min_views ?? kocCurrentMinV ?? 200);
+        const views = Number(v.views || 0);
+        if (mk === 1) return 'manual_approved';
+        if (mk === -1) return 'manual_excluded';
+        if (v.is_dup_prev) return 'excluded_dup';
+        if (v.is_old_month) return 'excluded_old';
+        if (views >= minV) return 'auto_qualified';
+        if (v.is_err) return 'error';
+        return 'under_kpi';
+    }
+
+    function applyOptimisticManualKpi(videoIds, nextManualKpi) {
+        const idSet = new Set(videoIds.map(Number));
+        const touchedKeys = new Set();
+        kocCurrentVideos.forEach(v => {
+            if (!idSet.has(Number(v.id))) return;
+            const prevState = v.kpi_state;
+            const nextState = computeLocalKpiState(v, nextManualKpi);
+            v.manual_kpi = Number(nextManualKpi);
+            v.kpi_state = nextState;
+            v.is_kpi_counted = (nextState === 'auto_qualified' || nextState === 'manual_approved');
+            const key = `${v.source_id}|${String(v.koc_username || '').toLowerCase()}`;
+            touchedKeys.add(JSON.stringify({ key, prevState, nextState }));
+        });
+        // Đồng bộ lại bộ đếm tiến độ kênh cho các KOC vừa đổi trạng thái
+        touchedKeys.forEach(raw => {
+            const { key, prevState, nextState } = JSON.parse(raw);
+            if (prevState === nextState) return;
+            const dAuto = (nextState === 'auto_qualified' ? 1 : 0) - (prevState === 'auto_qualified' ? 1 : 0);
+            const dMan = (nextState === 'manual_approved' ? 1 : 0) - (prevState === 'manual_approved' ? 1 : 0);
+            kocCurrentVideos.forEach(row => {
+                if (`${row.source_id}|${String(row.koc_username || '').toLowerCase()}` === key) {
+                    row.koc_auto_qual = Math.max(0, Number(row.koc_auto_qual || 0) + dAuto);
+                    row.koc_manual_qual = Math.max(0, Number(row.koc_manual_qual || 0) + dMan);
+                }
+            });
+        });
+    }
+
+    async function refreshKocSourcesSummaryQuiet() {
+        const month = document.getElementById('koc-month-filter')?.value || '';
+        try {
+            const url = month ? `/api/marketplace/koc/sources?month=${encodeURIComponent(month)}` : '/api/marketplace/koc/sources';
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const data = await safeKocJson(res);
+            kocSources = data.sources || kocSources;
+            renderKocSourcesTable();
+            updateKocTopKpiCards();
+        } catch (_e) { }
+    }
+
+    function renderKocVideosRows() {
+        const paneVideos = document.getElementById('koc-pane-videos');
+        const prevScroll = paneVideos ? paneVideos.scrollTop : 0;
+        const vTbody = document.getElementById('koc-videos-tbody');
+        if (!vTbody) return;
+
+        const videos = getSortedKocVideos();
+        document.getElementById('badge-koc-video-count').textContent = videos.length;
+
+        if (!videos.length) {
+            vTbody.innerHTML = '<tr><td colspan="11" class="p-6 text-center text-slate-400">Không có link video nào khớp bộ lọc.</td></tr>';
+            updateKocBulkSelectionUI();
+            return;
+        }
+
+        vTbody.innerHTML = videos.map((v, i) => {
+            const views = Number(v.views || 0);
+            const rowMinV = Number(v.min_views ?? kocCurrentMinV);
+            const st = v.kpi_state || (views >= rowMinV ? 'auto_qualified' : 'under_kpi');
+            const manualKpi = Number(v.manual_kpi || 0);
+            const isCounted = Boolean(v.is_kpi_counted ?? (views >= rowMinV));
+            const isExcluded = st === 'excluded_dup' || st === 'excluded_old' || st === 'manual_excluded';
+            const isChecked = kocSelectedVideoIds.has(v.id);
+
+            let rowBg = '';
+            if (isChecked) rowBg = 'bg-sky-100/50';
+            else if (st === 'manual_approved') rowBg = 'bg-sky-50/50';
+            else if (st === 'auto_qualified') rowBg = 'bg-emerald-50/20';
+            else if (isExcluded) rowBg = 'bg-rose-50/40';
+
+            let kpiBadge = '';
+            if (st === 'auto_qualified') {
+                kpiBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 whitespace-nowrap">Đạt (≥${rowMinV})</span>`;
+            } else if (st === 'manual_approved') {
+                kpiBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-sky-100 text-sky-800 border border-sky-300 whitespace-nowrap">Duyệt tay (+KPI)</span>`;
+            } else if (st === 'excluded_dup') {
+                kpiBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200 whitespace-nowrap" title="Trùng chiến dịch ${escapeHtml(v.dup_source_name || '')}">Loại (Trùng cũ)</span>`;
+            } else if (st === 'excluded_old') {
+                kpiBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200 whitespace-nowrap">Loại (Tháng cũ)</span>`;
+            } else if (st === 'manual_excluded') {
+                kpiBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-slate-200 text-slate-700 whitespace-nowrap">Đã loại tay</span>`;
+            } else if (st === 'error') {
+                kpiBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-rose-50 text-rose-700 whitespace-nowrap">Lỗi / Riêng tư</span>`;
+            } else {
+                kpiBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800 whitespace-nowrap">Chưa đạt</span>`;
+            }
+
+            let pubSub = '';
+            if (v.is_dup_prev) {
+                pubSub = `<div><span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">Trùng ${escapeHtml(v.dup_month || 'kỳ trước')}</span></div>`;
+            } else if (v.is_old_month) {
+                pubSub = `<div><span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">Cũ ${escapeHtml(v.pub_month || '')}</span></div>`;
+            } else if (v.is_grace_prev) {
+                pubSub = `<div><span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">Du di ${escapeHtml(v.pub_month || '')}</span></div>`;
+            } else if (v.pub_month) {
+                pubSub = `<div class="text-[10px] font-semibold text-emerald-700">Đúng kỳ ${escapeHtml(v.pub_month)}</div>`;
+            }
+
+            let actionBtn = '';
+            if (manualKpi === 1) {
+                actionBtn = `<button type="button" onclick="toggleKocVideoManualKpi(${v.id}, 0)" class="px-2.5 py-1 rounded-md text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-2xs cursor-pointer transition whitespace-nowrap" title="Bấm để bỏ duyệt tay">[x] Tính KPI</button>`;
+            } else if (manualKpi === -1) {
+                actionBtn = `<button type="button" onclick="toggleKocVideoManualKpi(${v.id}, 0)" class="px-2 py-1 rounded-md text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 cursor-pointer transition whitespace-nowrap" title="Khôi phục xét KPI tự động">Khôi phục</button>`;
+            } else if (st === 'excluded_dup' || st === 'excluded_old') {
+                actionBtn = `<button type="button" onclick="toggleKocVideoManualKpi(${v.id}, 1)" class="px-2 py-1 rounded-md text-xs font-bold bg-white hover:bg-sky-50 text-slate-700 hover:text-sky-700 border border-slate-300 cursor-pointer transition whitespace-nowrap" title="Duyệt ngoại lệ tính KPI cho video này">Ngoại lệ</button>`;
+            } else if (st === 'auto_qualified') {
+                actionBtn = `<button type="button" onclick="toggleKocVideoManualKpi(${v.id}, -1)" class="px-2 py-1 rounded-md text-xs font-semibold bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 border border-slate-200 cursor-pointer transition whitespace-nowrap" title="Loại trừ thủ công video này khỏi KPI">Loại trừ</button>`;
+            } else {
+                actionBtn = `<button type="button" onclick="toggleKocVideoManualKpi(${v.id}, 1)" class="px-2.5 py-1 rounded-md text-xs font-bold bg-white hover:bg-sky-600 text-sky-700 hover:text-white border border-sky-300 cursor-pointer transition whitespace-nowrap" title="Duyệt thủ công tính KPI (+1 video)">[ ] Tính KPI</button>`;
+            }
+
+            const uname = v.koc_username ? '@' + v.koc_username.replace(/^\/?@/, '') : '—';
+            const kAuto = Number(v.koc_auto_qual || 0);
+            const kMan = Number(v.koc_manual_qual || 0);
+            const kTot = Number(v.koc_total_videos || 1);
+            const kZero = (kAuto + kMan) === 0;
+            const chanProg = `<div class="text-[11px] mt-0.5 ${kZero ? 'text-amber-700 font-bold' : (kMan > 0 ? 'text-sky-700 font-semibold' : 'text-slate-500')}">Kênh: ${kAuto} đạt + ${kMan} duyệt / ${kTot} video</div>`;
+            const dupNote = v.is_dup_prev && v.dup_source_name
+                ? `<div class="text-[11px] text-rose-600 font-bold mt-0.5">Đã tính ở: ${escapeHtml(v.dup_source_name)}</div>`
+                : '';
+
+            return `<tr class="hover:bg-slate-50 ${rowBg}">
+                <td class="p-2.5 text-center">
+                    <input type="checkbox" ${isChecked ? 'checked' : ''} onclick="onClickKocRowCheckbox(${v.id}, ${i}, event)" class="w-3.5 h-3.5 rounded cursor-pointer">
+                </td>
+                <td class="p-2.5 text-center text-slate-400 font-mono">${i + 1}</td>
+                <td class="p-2.5">
+                    <a href="https://www.tiktok.com/${escapeHtml(uname)}" target="_blank" class="font-bold text-slate-800 hover:text-sky-600 hover:underline">${escapeHtml(uname)}</a>
+                    <div class="text-xs text-slate-400 font-normal">${escapeHtml(v.source_name || '')}</div>
+                    ${chanProg}
+                </td>
+                <td class="p-2.5 max-w-[230px] truncate font-mono">
+                    <a href="${escapeHtml(v.video_url)}" target="_blank" class="text-sky-700 hover:underline" title="${escapeHtml(v.video_url)}">${escapeHtml(v.video_url)}</a>
+                </td>
+                <td class="p-2.5 max-w-[200px]">
+                    <div class="font-semibold text-slate-700">${escapeHtml(v.product_note || '')}</div>
+                    <div class="text-xs text-slate-400 truncate" title="${escapeHtml(v.title || '')}">${escapeHtml(v.title || '')}</div>
+                    ${dupNote}
+                </td>
+                <td class="p-2.5 font-mono text-xs whitespace-nowrap">
+                    <div class="font-semibold text-slate-800">${escapeHtml(formatKocPubDate(v.published_at))}</div>
+                    ${pubSub}
+                </td>
+                <td class="p-2.5 text-right">
+                    <input type="number" min="0" value="${views}" onchange="updateSingleKocVideoViews(${v.id}, this.value)" class="w-20 border border-slate-200 focus:border-sky-500 rounded px-2 py-1 text-right font-mono font-bold ${isExcluded ? 'line-through text-slate-400 bg-slate-100' : (isCounted ? 'text-emerald-700 bg-white' : 'text-slate-700 bg-slate-50')}" title="Sửa nhanh số view">
+                </td>
+                <td class="p-2.5 text-center">${kpiBadge}</td>
+                <td class="p-2.5 text-center">${actionBtn}</td>
+                <td class="p-2.5 text-center whitespace-nowrap">
+                    <div class="text-xs font-semibold text-slate-600">${escapeHtml(v.status || 'OK')}</div>
+                    <div class="text-[11px] text-slate-400 font-mono">${escapeHtml((v.updated_at || '').slice(5, 16))}</div>
+                </td>
+                <td class="p-2.5 text-center">
+                    <button type="button" onclick="deleteSingleKocVideo(${v.id})" class="text-rose-500 hover:text-rose-700 font-bold px-1.5 py-0.5 cursor-pointer" title="Xóa link này">🗑️</button>
+                </td>
+            </tr>`;
+        }).join('');
+
+        if (paneVideos && prevScroll > 0) paneVideos.scrollTop = prevScroll;
+        updateKocBulkSelectionUI();
+    }
+
+    function renderKocProfilesRows() {
+        const pTbody = document.getElementById('koc-profiles-tbody');
+        if (!pTbody) return;
+        const profiles = [...kocCurrentProfiles];
+        profiles.sort((a, b) => {
+            const va = Number(a.total_views || 0), vb = Number(b.total_views || 0);
+            const na = Number(a.actual_videos || a.videos_returned || 0), nb = Number(b.actual_videos || b.videos_returned || 0);
+            const ca = Number(a.cast_fee || 0), cb = Number(b.cast_fee || 0);
+            if (kocProfileSort === 'views_asc') return va - vb;
+            if (kocProfileSort === 'videos_desc') return nb - na || (vb - va);
+            if (kocProfileSort === 'videos_asc') return na - nb || (va - vb);
+            if (kocProfileSort === 'cast_desc') return cb - ca || (vb - va);
+            if (kocProfileSort === 'cast_asc') return ca - cb || (vb - va);
+            if (kocProfileSort === 'koc_az') return kocCollator.compare(a.koc_username || '', b.koc_username || '');
+            if (kocProfileSort === 'koc_za') return kocCollator.compare(b.koc_username || '', a.koc_username || '');
+            return vb - va;
+        });
+        document.getElementById('badge-koc-profile-count').textContent = profiles.length;
+        if (!profiles.length) {
+            pTbody.innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-400">Không có KOC/KOL nào.</td></tr>';
+            return;
+        }
+        pTbody.innerHTML = profiles.map((p, i) => {
+            const uname = p.koc_username ? '@' + p.koc_username.replace(/^\/?@/, '') : '—';
+            return `<tr class="hover:bg-slate-50">
+                <td class="p-2.5 text-center text-slate-400 font-mono">${i + 1}</td>
+                <td class="p-2.5">
+                    <a href="${escapeHtml(p.channel_url || 'https://www.tiktok.com/' + uname)}" target="_blank" class="font-bold text-sky-700 hover:underline">${escapeHtml(uname)}</a>
+                    <div class="text-xs text-slate-400">${escapeHtml(p.source_name || '')}</div>
+                </td>
+                <td class="p-2.5 text-slate-700">
+                    <div>FL: <b>${escapeHtml(p.followers || '—')}</b></div>
+                    ${p.gmv_text ? `<div class="text-xs text-emerald-700">GMV: ${escapeHtml(p.gmv_text)}</div>` : ''}
+                </td>
+                <td class="p-2.5 font-semibold text-slate-700">${escapeHtml(p.product_sample || '—')}</td>
+                <td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800">${escapeHtml(p.approval_status || 'DUYỆT')}</span></td>
+                <td class="p-2.5 text-right font-mono">${p.cast_fee > 0 ? pcMoney(p.cast_fee) : '<span class="text-slate-400">Freecast</span>'}</td>
+                <td class="p-2.5 text-center font-mono font-bold text-sky-700">${p.actual_videos || p.videos_returned || 0}</td>
+                <td class="p-2.5 text-right font-mono font-bold text-emerald-700">${Number(p.total_views || 0).toLocaleString('vi-VN')}</td>
+                <td class="p-2.5 text-slate-600 max-w-[220px] truncate" title="${escapeHtml((p.contact_info || '') + ' ' + (p.note || ''))}">${escapeHtml(p.contact_info || p.note || '—')}</td>
+            </tr>`;
+        }).join('');
+    }
 
     async function loadKocDetails() {
         const month = document.getElementById('koc-month-filter')?.value || '';
@@ -2489,79 +2918,36 @@
             const dataV = resV.ok ? await resV.json() : { videos: [], min_views: 200 };
             const dataP = resP.ok ? await resP.json() : { profiles: [] };
 
-            const videos = dataV.videos || [];
-            const minV = dataV.min_views || 200;
-            const profiles = dataP.profiles || [];
+            kocCurrentVideos = dataV.videos || [];
+            kocCurrentMinV = dataV.min_views || 200;
+            kocCurrentProfiles = dataP.profiles || [];
+            const fc = dataV.filter_counts || null;
 
-            document.getElementById('badge-koc-video-count').textContent = videos.length;
-            document.getElementById('badge-koc-profile-count').textContent = profiles.length;
+            const validIds = new Set(kocCurrentVideos.map(v => v.id));
+            Array.from(kocSelectedVideoIds).forEach(id => {
+                if (!validIds.has(id)) kocSelectedVideoIds.delete(id);
+            });
 
-            const vTbody = document.getElementById('koc-videos-tbody');
-            if (vTbody) {
-                if (!videos.length) {
-                    vTbody.innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-400">Không có link video nào khớp bộ lọc.</td></tr>';
-                } else {
-                    vTbody.innerHTML = videos.map((v, i) => {
-                        const views = Number(v.views || 0);
-                        const isQual = views >= minV;
-                        const kpiBadge = isQual
-                            ? `<span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800">✅ Đạt (≥${minV})</span>`
-                            : `<span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800">Chưa đạt</span>`;
-                        const uname = v.koc_username ? '@' + v.koc_username.replace(/^\/?@/, '') : '—';
-                        return `<tr class="hover:bg-slate-50 ${isQual ? 'bg-emerald-50/20' : ''}">
-                            <td class="p-2.5 text-center text-slate-400 font-mono">${i + 1}</td>
-                            <td class="p-2.5 font-bold text-slate-800">
-                                <a href="https://www.tiktok.com/${escapeHtml(uname)}" target="_blank" class="hover:text-sky-600 hover:underline">${escapeHtml(uname)}</a>
-                                <div class="text-xs text-slate-400 font-normal">${escapeHtml(v.source_name || '')}</div>
-                            </td>
-                            <td class="p-2.5 max-w-[280px] truncate font-mono">
-                                <a href="${escapeHtml(v.video_url)}" target="_blank" class="text-sky-700 hover:underline" title="${escapeHtml(v.video_url)}">${escapeHtml(v.video_url)}</a>
-                            </td>
-                            <td class="p-2.5 max-w-[220px]">
-                                <div class="font-semibold text-slate-700">${escapeHtml(v.product_note || '')}</div>
-                                <div class="text-xs text-slate-400 truncate" title="${escapeHtml(v.title || '')}">${escapeHtml(v.title || '')}</div>
-                            </td>
-                            <td class="p-2.5 text-right">
-                                <input type="number" min="0" value="${views}" onchange="updateSingleKocVideoViews(${v.id}, this.value)" class="w-24 border border-slate-200 focus:border-sky-500 rounded px-2 py-1 text-right font-mono font-bold ${isQual ? 'text-emerald-700 bg-white' : 'text-slate-700 bg-slate-50'}" title="Sửa nhanh số view">
-                            </td>
-                            <td class="p-2.5 text-center">${kpiBadge}</td>
-                            <td class="p-2.5 text-center"><span class="text-xs font-semibold text-slate-600">${escapeHtml(v.status || 'OK')}</span></td>
-                            <td class="p-2.5 text-xs text-slate-500 font-mono">${escapeHtml((v.updated_at || '').slice(0, 16))}</td>
-                            <td class="p-2.5 text-center">
-                                <button type="button" onclick="deleteSingleKocVideo(${v.id})" class="text-rose-500 hover:text-rose-700 font-bold px-1.5 py-0.5 cursor-pointer" title="Xóa link này">🗑️</button>
-                            </td>
-                        </tr>`;
-                    }).join('');
-                }
+            const filterSel = document.getElementById('koc-video-kpi-filter');
+            if (filterSel && fc) {
+                const curVal = filterSel.value;
+                const labels = {
+                    all: `Tất cả video (${fc.all ?? 0})`,
+                    qualified: `Đạt & Duyệt tính KPI (${fc.qualified ?? 0})`,
+                    under: `Chưa đạt (< view sàn) (${fc.under ?? 0})`,
+                    under_zero_koc: `Chưa đạt — Kênh đang 0 bài KPI (${fc.under_zero_koc ?? 0})`,
+                    manual: `Đã duyệt tay (+KPI) (${fc.manual ?? 0})`,
+                    excluded: `Bị loại: Trùng / Tháng cũ (${fc.excluded ?? 0})`,
+                };
+                Array.from(filterSel.options).forEach(opt => {
+                    if (labels[opt.value]) opt.textContent = labels[opt.value];
+                });
+                filterSel.value = curVal;
             }
 
-            const pTbody = document.getElementById('koc-profiles-tbody');
-            if (pTbody) {
-                if (!profiles.length) {
-                    pTbody.innerHTML = '<tr><td colspan="9" class="p-6 text-center text-slate-400">Không có KOC/KOL nào.</td></tr>';
-                } else {
-                    pTbody.innerHTML = profiles.map((p, i) => {
-                        const uname = p.koc_username ? '@' + p.koc_username.replace(/^\/?@/, '') : '—';
-                        return `<tr class="hover:bg-slate-50">
-                            <td class="p-2.5 text-center text-slate-400 font-mono">${i + 1}</td>
-                            <td class="p-2.5">
-                                <a href="${escapeHtml(p.channel_url || 'https://www.tiktok.com/' + uname)}" target="_blank" class="font-bold text-sky-700 hover:underline">${escapeHtml(uname)}</a>
-                                <div class="text-xs text-slate-400">${escapeHtml(p.source_name || '')}</div>
-                            </td>
-                            <td class="p-2.5 text-slate-700">
-                                <div>FL: <b>${escapeHtml(p.followers || '—')}</b></div>
-                                ${p.gmv_text ? `<div class="text-xs text-emerald-700">GMV: ${escapeHtml(p.gmv_text)}</div>` : ''}
-                            </td>
-                            <td class="p-2.5 font-semibold text-slate-700">${escapeHtml(p.product_sample || '—')}</td>
-                            <td class="p-2.5 text-center"><span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800">${escapeHtml(p.approval_status || 'DUYỆT')}</span></td>
-                            <td class="p-2.5 text-right font-mono">${p.cast_fee > 0 ? pcMoney(p.cast_fee) : '<span class="text-slate-400">Freecast</span>'}</td>
-                            <td class="p-2.5 text-center font-mono font-bold text-sky-700">${p.actual_videos || p.videos_returned || 0}</td>
-                            <td class="p-2.5 text-right font-mono font-bold text-emerald-700">${Number(p.total_views || 0).toLocaleString('vi-VN')}</td>
-                            <td class="p-2.5 text-slate-600 max-w-[220px] truncate" title="${escapeHtml((p.contact_info || '') + ' ' + (p.note || ''))}">${escapeHtml(p.contact_info || p.note || '—')}</td>
-                        </tr>`;
-                    }).join('');
-                }
-            }
+            syncKocSortIndicators();
+            renderKocVideosRows();
+            renderKocProfilesRows();
         } catch (e) {
             console.error('loadKocDetails error:', e);
         }
@@ -2580,6 +2966,65 @@
     }
     window.updateSingleKocVideoViews = updateSingleKocVideoViews;
 
+    async function toggleKocVideoManualKpi(videoId, nextManualKpi) {
+        applyOptimisticManualKpi([videoId], nextManualKpi);
+        renderKocVideosRows();
+        try {
+            const res = await fetch(`/api/marketplace/koc/videos/${videoId}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ manual_kpi: Number(nextManualKpi) })
+            });
+            if (!res.ok) throw new Error('Lỗi cập nhật duyệt KPI video');
+            refreshKocSourcesSummaryQuiet();
+        } catch (e) {
+            pcToast(e.message, 'error');
+            await loadKocTab();
+        }
+    }
+    window.toggleKocVideoManualKpi = toggleKocVideoManualKpi;
+
+    async function bulkUpdateSelectedKocKpi(nextManualKpi) {
+        const ids = Array.from(kocSelectedVideoIds);
+        if (!ids.length) return pcToast('Hãy tích chọn ít nhất 1 video trước', 'warning');
+        applyOptimisticManualKpi(ids, nextManualKpi);
+        kocSelectedVideoIds.clear();
+        renderKocVideosRows();
+        try {
+            const res = await fetch('/api/marketplace/koc/videos/bulk-kpi', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ video_ids: ids, manual_kpi: Number(nextManualKpi) })
+            });
+            const data = await safeKocJson(res);
+            if (!res.ok) throw new Error(data.detail || 'Lỗi duyệt hàng loạt');
+            pcToast(`Đã cập nhật KPI cho ${data.updated || ids.length} video`, 'success');
+            await loadKocTab();
+        } catch (e) {
+            pcToast(e.message, 'error');
+            await loadKocTab();
+        }
+    }
+    window.bulkUpdateSelectedKocKpi = bulkUpdateSelectedKocKpi;
+
+    async function autoApproveTop1ZeroKoc() {
+        const month = document.getElementById('koc-month-filter')?.value || '';
+        const payload = { mode: 'top1_zero_koc' };
+        if (kocSelectedSourceId) payload.source_id = Number(kocSelectedSourceId);
+        if (month) payload.month = month;
+        try {
+            const res = await fetch('/api/marketplace/koc/videos/bulk-kpi', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await safeKocJson(res);
+            if (!res.ok) throw new Error(data.detail || 'Lỗi gợi ý duyệt tự động');
+            pcToast(data.message || 'Đã tự chọn duyệt thành công!', data.updated > 0 ? 'success' : 'info');
+            await loadKocTab();
+        } catch (e) {
+            pcToast(e.message, 'error');
+        }
+    }
+    window.autoApproveTop1ZeroKoc = autoApproveTop1ZeroKoc;
+
     async function deleteSingleKocVideo(videoId) {
         try {
             const res = await fetch(`/api/marketplace/koc/videos/${videoId}`, { method: 'DELETE' });
@@ -2588,6 +3033,97 @@
         } catch (e) { pcToast(e.message, 'error'); }
     }
     window.deleteSingleKocVideo = deleteSingleKocVideo;
+
+    function resetKocColumnSelectors(presetMap = null) {
+        const cm = presetMap || {};
+        const vSel = document.getElementById('koc-src-col-video');
+        const kSel = document.getElementById('koc-src-col-koc');
+        const pSel = document.getElementById('koc-src-col-product');
+        const wSel = document.getElementById('koc-src-col-views');
+        if (vSel) vSel.innerHTML = `<option value="${escapeHtml(cm.video_col || '')}">${cm.video_col ? 'Cột ' + escapeHtml(cm.video_col) + ' (đã lưu)' : '-- Tự động chọn cột Link Air / Link TikTok --'}</option>`;
+        if (kSel) kSel.innerHTML = `<option value="${escapeHtml(cm.koc_col || '')}">${cm.koc_col ? 'Cột ' + escapeHtml(cm.koc_col) : '-- Tự động / Tách từ link --'}</option>`;
+        if (pSel) pSel.innerHTML = `<option value="${escapeHtml(cm.product_col || '')}">${cm.product_col ? 'Cột ' + escapeHtml(cm.product_col) : '-- Tự động --'}</option>`;
+        if (wSel) wSel.innerHTML = `<option value="${escapeHtml(cm.views_col || '')}">${cm.views_col ? 'Cột ' + escapeHtml(cm.views_col) : '-- Không có sẵn (Quét trực tiếp từ TikTok) --'}</option>`;
+    }
+
+    async function inspectKocTabColumns(tabName, presetMap = null) {
+        const url = document.getElementById('koc-src-url')?.value.trim() || '';
+        const stEl = document.getElementById('koc-col-picker-status');
+        if (!url || !tabName) {
+            resetKocColumnSelectors(presetMap);
+            return;
+        }
+        if (stEl) stEl.textContent = '⏳ Đang đếm link từng cột...';
+        try {
+            const res = await fetch('/api/marketplace/koc/inspect-columns', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sheet_url: url, tab_name: tabName })
+            });
+            const data = await safeKocJson(res);
+            if (!res.ok) throw new Error(data.detail || 'Không đọc được cột');
+            const cols = data.columns || [];
+            const sug = data.suggested || {};
+            const cm = presetMap || {};
+
+            const vSel = document.getElementById('koc-src-col-video');
+            const kSel = document.getElementById('koc-src-col-koc');
+            const pSel = document.getElementById('koc-src-col-product');
+            const wSel = document.getElementById('koc-src-col-views');
+
+            if (vSel) {
+                vSel.innerHTML = '<option value="">-- Tự động chọn cột Link Air / Link TikTok --</option>' +
+                    cols.map(c => {
+                        let extra = '';
+                        if (c.video_links > 0) {
+                            extra = c.unique_videos < c.video_links
+                                ? ` (${c.video_links} link -> ${c.unique_videos} video duy nhất)`
+                                : ` (${c.video_links} link video)`;
+                        } else if (c.channel_links > 0) {
+                            extra = ` (${c.channel_links} link kênh — không phải video)`;
+                        } else {
+                            extra = ` (${c.non_empty} dòng)`;
+                        }
+                        return `<option value="${escapeHtml(c.col)}">Cột ${escapeHtml(c.col)} — ${escapeHtml(c.header)}${extra}</option>`;
+                    }).join('');
+                const targetV = cm.video_col || sug.video_col || '';
+                if (targetV && cols.some(c => c.col === targetV)) vSel.value = targetV;
+            }
+
+            const buildOptCols = (defaultText) => `<option value="">${defaultText}</option>` +
+                cols.map(c => `<option value="${escapeHtml(c.col)}">Cột ${escapeHtml(c.col)} — ${escapeHtml(c.header)} (${c.non_empty} dòng)</option>`).join('');
+
+            if (kSel) {
+                kSel.innerHTML = buildOptCols('-- Tự động / Tách từ link --');
+                const targetK = cm.koc_col !== undefined ? cm.koc_col : (sug.koc_col || '');
+                if (targetK && cols.some(c => c.col === targetK)) kSel.value = targetK;
+            }
+            if (pSel) {
+                pSel.innerHTML = buildOptCols('-- Tự động --');
+                const targetP = cm.product_col !== undefined ? cm.product_col : (sug.product_col || '');
+                if (targetP && cols.some(c => c.col === targetP)) pSel.value = targetP;
+            }
+            if (wSel) {
+                wSel.innerHTML = buildOptCols('-- Không có sẵn (Quét trực tiếp từ TikTok) --');
+                const targetW = cm.views_col !== undefined ? cm.views_col : (sug.views_col || '');
+                if (targetW && cols.some(c => c.col === targetW)) wSel.value = targetW;
+            }
+
+            const chosenV = cols.find(c => c.col === (vSel ? vSel.value : ''));
+            if (stEl) {
+                stEl.textContent = chosenV
+                    ? `Đã chọn Cột ${chosenV.col} (${chosenV.video_links} link -> ${chosenV.unique_videos} duy nhất)`
+                    : `Đã đọc ${cols.length} cột`;
+            }
+        } catch (e) {
+            if (stEl) stEl.textContent = 'Không đọc được cột: ' + e.message;
+        }
+    }
+    window.inspectKocTabColumns = inspectKocTabColumns;
+
+    function onChangeKocPrimaryTab(tabName) {
+        inspectKocTabColumns(tabName, null);
+    }
+    window.onChangeKocPrimaryTab = onChangeKocPrimaryTab;
 
     async function openKocSourceModal(sourceId = null) {
         await ensureKocStaffLoaded();
@@ -2603,14 +3139,19 @@
         document.getElementById('btn-koc-src-delete').classList.toggle('invisible', !src);
         document.getElementById('koc-src-inspect-msg').classList.add('hidden');
 
+        // Nếu nguồn cũ từng để trống koc_tab_name mà chỉ điền video_tab_name -> đưa lên Tab chính để sửa cột dễ dàng
+        const primaryTab = src ? (src.koc_tab_name || src.video_tab_name || '') : '';
+        const secondaryTab = src && src.koc_tab_name && src.video_tab_name && src.video_tab_name !== src.koc_tab_name ? src.video_tab_name : '';
+
         const kocTabSel = document.getElementById('koc-src-koc-tab');
         const vidTabSel = document.getElementById('koc-src-video-tab');
-        kocTabSel.innerHTML = `<option value="${escapeHtml(src?.koc_tab_name || '')}">${src?.koc_tab_name ? escapeHtml(src.koc_tab_name) : '-- Bấm "Tải DS Tab" để chọn --'}</option>`;
-        vidTabSel.innerHTML = `<option value="${escapeHtml(src?.video_tab_name || '')}">${src?.video_tab_name ? escapeHtml(src.video_tab_name) : '-- Bấm "Tải DS Tab" để chọn --'}</option>`;
+        kocTabSel.innerHTML = `<option value="${escapeHtml(primaryTab)}">${primaryTab ? escapeHtml(primaryTab) : '-- Bấm "1. Tải DS Tab" rồi chọn Tab --'}</option>`;
+        vidTabSel.innerHTML = `<option value="${escapeHtml(secondaryTab)}">${secondaryTab ? escapeHtml(secondaryTab) : '-- Không dùng Tab phụ --'}</option>`;
+        resetKocColumnSelectors(src ? src.column_mapping : null);
 
         document.getElementById('modal-koc-source').classList.remove('hidden');
         if (src && src.sheet_url) {
-            inspectKocSheetTabs(src.koc_tab_name, src.video_tab_name);
+            await inspectKocSheetTabs(primaryTab, secondaryTab, src.column_mapping || null);
         }
     }
     window.openKocSourceModal = openKocSourceModal;
@@ -2620,7 +3161,7 @@
     }
     window.closeKocSourceModal = closeKocSourceModal;
 
-    async function inspectKocSheetTabs(presetKocTab = null, presetVidTab = null) {
+    async function inspectKocSheetTabs(presetKocTab = null, presetVidTab = null, presetColMap = null) {
         const url = document.getElementById('koc-src-url').value.trim();
         const msgBox = document.getElementById('koc-src-inspect-msg');
         const btn = document.getElementById('btn-koc-inspect');
@@ -2645,16 +3186,26 @@
             const curKoc = presetKocTab !== null ? presetKocTab : kocTabSel.value;
             const curVid = presetVidTab !== null ? presetVidTab : vidTabSel.value;
 
-            kocTabSel.innerHTML = '<option value="">-- Không chọn / Tự trích từ video --</option>' +
-                tabs.map(t => `<option value="${escapeHtml(t.name)}">${t.kind === 'koc_booking' ? '👥 ' : ''}${escapeHtml(t.name)} (${t.rows} dòng)</option>`).join('');
-            vidTabSel.innerHTML = '<option value="">-- Không chọn --</option>' +
+            kocTabSel.innerHTML = '<option value="">-- Chọn Tab cần lấy dữ liệu --</option>' +
+                tabs.map(t => `<option value="${escapeHtml(t.name)}">${t.kind === 'koc_booking' ? '👥 ' : (t.kind === 'video_views' ? '📹 ' : '')}${escapeHtml(t.name)} (${t.rows} dòng)</option>`).join('');
+            vidTabSel.innerHTML = '<option value="">-- Không dùng Tab phụ --</option>' +
                 tabs.map(t => `<option value="${escapeHtml(t.name)}">${t.kind === 'video_views' ? '📹 ' : ''}${escapeHtml(t.name)} (${t.rows} dòng)</option>`).join('');
 
-            if (curKoc && tabs.some(t => t.name === curKoc)) kocTabSel.value = curKoc;
-            if (curVid && tabs.some(t => t.name === curVid)) vidTabSel.value = curVid;
+            if (curKoc && tabs.some(t => t.name.trim().toLowerCase() === curKoc.trim().toLowerCase())) {
+                const matchTab = tabs.find(t => t.name.trim().toLowerCase() === curKoc.trim().toLowerCase());
+                kocTabSel.value = matchTab.name;
+            }
+            if (curVid && tabs.some(t => t.name.trim().toLowerCase() === curVid.trim().toLowerCase())) {
+                const matchVid = tabs.find(t => t.name.trim().toLowerCase() === curVid.trim().toLowerCase());
+                vidTabSel.value = matchVid.name;
+            }
+
+            if (kocTabSel.value) {
+                await inspectKocTabColumns(kocTabSel.value, presetColMap);
+            }
 
             msgBox.className = 'p-2 rounded-lg text-xs bg-emerald-100 text-emerald-800 font-bold';
-            msgBox.textContent = `✅ Đã tìm thấy ${tabs.length} tab trong Google Sheet! Hãy chọn tab tương ứng bên trên.`;
+            msgBox.textContent = `✅ Đã tìm thấy ${tabs.length} tab! Hãy chọn Tab ở mục 2 để kiểm tra cột lấy Link Video.`;
         } catch (e) {
             msgBox.className = 'p-2 rounded-lg text-xs bg-rose-100 text-rose-800 font-bold';
             msgBox.textContent = '❌ ' + e.message;
@@ -2672,12 +3223,18 @@
         const koc_tab_name = document.getElementById('koc-src-koc-tab').value;
         const video_tab_name = document.getElementById('koc-src-video-tab').value;
         const staff_id = document.getElementById('koc-src-staff').value;
+        const column_mapping = {
+            video_col: document.getElementById('koc-src-col-video')?.value || '',
+            koc_col: document.getElementById('koc-src-col-koc')?.value || '',
+            product_col: document.getElementById('koc-src-col-product')?.value || '',
+            views_col: document.getElementById('koc-src-col-views')?.value || '',
+        };
 
         if (!name || !month || !sheet_url) {
             return pcToast('Vui lòng nhập Tên chiến dịch, Tháng và Link Google Sheet', 'warning');
         }
         if (!koc_tab_name && !video_tab_name) {
-            return pcToast('Hãy chọn ít nhất 1 Tab (Tab DS KOC hoặc Tab Link & View)', 'warning');
+            return pcToast('Hãy chọn Tab cần lấy dữ liệu ở mục 2', 'warning');
         }
 
         const btn = document.getElementById('btn-koc-src-save');
@@ -2692,6 +3249,7 @@
                     name, sheet_url, month,
                     staff_id: staff_id ? Number(staff_id) : null,
                     koc_tab_name, video_tab_name,
+                    column_mapping,
                     rules: existing && existing.custom_rules ? existing.rules : null
                 })
             });
@@ -2713,6 +3271,47 @@
         }
     }
     window.saveKocSourceAndSync = saveKocSourceAndSync;
+
+    async function deleteKocSourceDirect(sourceId, sourceName = '') {
+        if (!sourceId) return;
+        const ok = window.showConfirmModal
+            ? await window.showConfirmModal({
+                title: `Xóa chiến dịch "${sourceName || '#' + sourceId}"?`,
+                message: 'Dòng chiến dịch này và các video thuộc riêng dòng này sẽ bị xóa (các chiến dịch khác giữ nguyên).',
+                confirmText: 'Xóa dòng này',
+                type: 'danger'
+            })
+            : confirm(`Xóa chiến dịch ${sourceName}?`);
+        if (!ok) return;
+        try {
+            const res = await fetch(`/api/marketplace/koc/sources/${sourceId}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error('Lỗi xóa nguồn');
+            closeKocSourceModal();
+            if (String(kocSelectedSourceId) === String(sourceId)) kocSelectedSourceId = '';
+            await loadKocTab();
+            pcToast('Đã xóa dòng chiến dịch KOC', 'success');
+        } catch (e) { pcToast(e.message, 'error'); }
+    }
+    window.deleteKocSourceDirect = deleteKocSourceDirect;
+
+    function exportKocCommissionExcel() {
+        const month = document.getElementById('koc-month-filter')?.value || '';
+        const kpiFilter = document.getElementById('koc-video-kpi-filter')?.value || 'all';
+        const q = document.getElementById('koc-search-input')?.value.trim() || '';
+        const params = new URLSearchParams();
+        if (month) params.append('month', month);
+        if (kocSelectedSourceId) params.append('source_id', kocSelectedSourceId);
+        if (kpiFilter && kpiFilter !== 'all') params.append('kpi_filter', kpiFilter);
+        if (q) params.append('q', q);
+        const tag = (month || 'TatCa').replace('-', '_');
+        const url = `/api/marketplace/koc/export-excel?${params.toString()}`;
+        if (typeof window.downloadWithAuth === 'function') {
+            window.downloadWithAuth(url, `HoaHong_KOC_${tag}.xlsx`);
+        } else {
+            window.open(url, '_blank');
+        }
+    }
+    window.exportKocCommissionExcel = exportKocCommissionExcel;
 
     async function deleteKocSourceModal() {
         const id = document.getElementById('koc-src-id').value;
@@ -2908,6 +3507,10 @@
         document.getElementById('koc-rule-min-views').value = r.min_views ?? 200;
         document.getElementById('koc-rule-kpi-deduct').value = r.kpi_deduct_videos ?? 0;
         document.getElementById('koc-rule-rate').value = Number(r.rate_per_video ?? 10000).toLocaleString('vi-VN');
+        const adjEl = document.getElementById('koc-rule-manual-adjust');
+        if (adjEl) adjEl.value = r.manual_adjust_videos ?? 0;
+        const graceEl = document.getElementById('koc-rule-grace-days');
+        if (graceEl) graceEl.value = r.grace_days_prev_month ?? 5;
         document.getElementById('koc-rule-viral-views').value = r.viral_min_views ?? 1000;
         document.getElementById('koc-rule-viral-bonus').value = Number(r.viral_bonus ?? 0).toLocaleString('vi-VN');
     }
@@ -2940,10 +3543,14 @@
     window.closeKocRulesModal = closeKocRulesModal;
 
     async function saveKocRules() {
+        const adjRaw = parseInt(document.getElementById('koc-rule-manual-adjust')?.value || 0, 10);
+        const graceRaw = parseInt(document.getElementById('koc-rule-grace-days')?.value || 5, 10);
         const rules = {
             min_views: Math.max(0, parseInt(document.getElementById('koc-rule-min-views').value || 0, 10)),
             kpi_deduct_videos: Math.max(0, parseInt(document.getElementById('koc-rule-kpi-deduct').value || 0, 10)),
             rate_per_video: parseMoneyInput(document.getElementById('koc-rule-rate').value),
+            manual_adjust_videos: Number.isNaN(adjRaw) ? 0 : adjRaw,
+            grace_days_prev_month: Math.max(0, Math.min(60, Number.isNaN(graceRaw) ? 5 : graceRaw)),
             viral_min_views: Math.max(0, parseInt(document.getElementById('koc-rule-viral-views').value || 0, 10)),
             viral_bonus: parseMoneyInput(document.getElementById('koc-rule-viral-bonus').value),
         };

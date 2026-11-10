@@ -1,6 +1,59 @@
 
 
         // =========================================================================
+        // KHO CACHE DÙNG CHUNG CHO DANH MỤC HÀNG HÓA (/api/products) CHỐNG TẢI LẶP
+        // =========================================================================
+        (function() {
+            let _inflightProducts = null;
+            window.__sharedProductsDirty = false;
+            window.invalidateSharedProducts = function() {
+                window.__sharedProductsDirty = true;
+            };
+            window.getSharedProducts = async function(force = false) {
+                if (!force && !window.__sharedProductsDirty) {
+                    const cached = (Array.isArray(window.posProducts) && window.posProducts.length > 0)
+                        ? window.posProducts
+                        : ((typeof allProducts !== 'undefined' && Array.isArray(allProducts) && allProducts.length > 0) ? allProducts : null);
+                    if (cached) return cached;
+                }
+                if (_inflightProducts) return _inflightProducts;
+                _inflightProducts = fetch('/api/products?_t=' + Date.now())
+                    .then(async (r) => {
+                        if (!r.ok) return [];
+                        const data = await r.json();
+                        if (Array.isArray(data)) {
+                            window.posProducts = data;
+                            if (typeof posProducts !== 'undefined') posProducts = data;
+                            if (typeof allProducts !== 'undefined') allProducts = data;
+                            window.__sharedProductsDirty = false;
+                            return data;
+                        }
+                        return [];
+                    })
+                    .finally(() => { _inflightProducts = null; });
+                return _inflightProducts;
+            };
+
+            const _origFetchProdObserver = window.fetch;
+            if (typeof _origFetchProdObserver === 'function' && !window.__prodCacheObserverBound) {
+                window.__prodCacheObserverBound = true;
+                window.fetch = async function(url, opts) {
+                    const res = await _origFetchProdObserver.apply(this, arguments);
+                    try {
+                        const method = ((opts && opts.method) || 'GET').toUpperCase();
+                        if (method !== 'GET' && res && res.ok) {
+                            const u = typeof url === 'string' ? url : ((url && url.url) || '');
+                            if (/\/api\/(products|inventory|purchases|orders|combos|productions)/.test(u)) {
+                                window.__sharedProductsDirty = true;
+                            }
+                        }
+                    } catch (_) {}
+                    return res;
+                };
+            }
+        })();
+
+        // =========================================================================
         // HỆ THỐNG THÔNG BÁO & MODAL ALERT / TOAST ĐỒNG BỘ GIAO DIỆN HIỆN ĐẠI
         // Thay thế hoàn toàn alert() mặc định trình duyệt (Chromium popup xám)
         // =========================================================================
@@ -3483,11 +3536,9 @@
             }
 
             let products = window.posProducts || [];
-            if (products.length === 0) {
+            if (products.length === 0 || window.__sharedProductsDirty) {
                 try {
-                    const res = await fetch('/api/products');
-                    products = await res.json();
-                    window.posProducts = products;
+                    products = await window.getSharedProducts();
                 } catch (e) {
                     console.error("searchComboComponent fetch error:", e);
                 }
@@ -3739,6 +3790,8 @@
             document.getElementById('modal-prod-stock').value = '';
             const minStockEl = document.getElementById('modal-prod-min-stock');
             if (minStockEl) minStockEl.value = '5';
+            const vatRateEl = document.getElementById('modal-prod-vat-rate');
+            if (vatRateEl) vatRateEl.value = '0';
             const reqBomEl = document.getElementById('modal-prod-requires-bom');
             if (reqBomEl) reqBomEl.checked = false;
             document.getElementById('modal-prod-stock-group')?.classList.remove('hidden');
@@ -3753,9 +3806,8 @@
         async function openModalEditProduct(productId) {
             try {
                 currentComboItems = [];
-                // Lấy sản phẩm từ cache hoặc fetch thẳng
-                const res = await fetch('/api/products');
-                const products = await res.json();
+                // Lấy sản phẩm từ kho cache dùng chung (tự làm mới nếu vừa có thay đổi)
+                const products = await window.getSharedProducts();
                 let p = products.find(x => x.id === productId);
                 if (!p && unifiedInventoryData) {
                     p = unifiedInventoryData.find(x => x.item_type === 'product' && x.id === productId);
@@ -3777,6 +3829,8 @@
                 document.getElementById('modal-prod-stock-group').classList.add('hidden');
                 const minStockEl = document.getElementById('modal-prod-min-stock');
                 if (minStockEl) minStockEl.value = (p.min_stock != null) ? p.min_stock : 5;
+                const vatRateEl = document.getElementById('modal-prod-vat-rate');
+                if (vatRateEl) vatRateEl.value = (p.vat_rate != null) ? p.vat_rate : 0;
                 const reqBomEl = document.getElementById('modal-prod-requires-bom');
                 if (reqBomEl) reqBomEl.checked = !!p.requires_bom;
                 
@@ -4059,6 +4113,7 @@
             const sell_price = parseMoneyInput(document.getElementById('modal-prod-price').value);
             const stock = parseFloat(document.getElementById('modal-prod-stock').value) || 0;
             const min_stock = parseFloat(document.getElementById('modal-prod-min-stock')?.value) || 5.0;
+            const vat_rate = Math.max(0, parseFloat(document.getElementById('modal-prod-vat-rate')?.value) || 0);
             const image_url = (document.getElementById('modal-prod-image-data')?.value || '').trim();
             const supplier_ids = [...selectedProdSupplierIds];
 
@@ -4102,7 +4157,7 @@
                                 await fetch(`/api/products/${id}`, {
                                     method: 'PUT',
                                     headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ category, image_url })
+                                    body: JSON.stringify({ category, image_url, vat_rate })
                                 });
                             }
                         } else {
@@ -4121,7 +4176,7 @@
                                 await fetch(`/api/products/${id}`, {
                                     method: 'PUT',
                                     headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ type: 'combo', category, image_url })
+                                    body: JSON.stringify({ type: 'combo', category, image_url, vat_rate })
                                 });
                             }
                         }
@@ -4138,16 +4193,15 @@
                                 items: currentComboItems.map(it => ({ product_id: it.product_id, quantity: it.quantity }))
                             })
                         });
-                        if (res.ok && (category || image_url)) {
+                        if (res.ok && (category || image_url || vat_rate > 0)) {
                             try {
-                                const pListRes = await fetch('/api/products');
-                                const pList = await pListRes.json();
+                                const pList = await window.getSharedProducts(true);
                                 const pEntry = pList.find(x => x.code === finalCode);
                                 if (pEntry) {
                                     await fetch(`/api/products/${pEntry.id}`, {
                                         method: 'PUT',
                                         headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ category, image_url })
+                                        body: JSON.stringify({ category, image_url, vat_rate })
                                     });
                                 }
                             } catch (eCat) {}
@@ -4159,7 +4213,7 @@
                     res = await fetch(`/api/products/${id}`, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ code, name, type, unit, cost_price, sell_price, category, supplier_ids, min_stock, image_url, requires_bom })
+                        body: JSON.stringify({ code, name, type, unit, cost_price, sell_price, category, supplier_ids, min_stock, image_url, requires_bom, vat_rate })
                     });
                 } else {
                     // Create
@@ -4167,7 +4221,7 @@
                     res = await fetch('/api/products', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ code, name, type, unit, cost_price, sell_price, stock, category, supplier_ids, min_stock, image_url, requires_bom })
+                        body: JSON.stringify({ code, name, type, unit, cost_price, sell_price, stock, category, supplier_ids, min_stock, image_url, requires_bom, vat_rate })
                     });
                 }
 
@@ -5282,8 +5336,7 @@
         }
 
         async function loadProducts() {
-            const res = await fetch('/api/products');
-            allProducts = await res.json();
+            allProducts = await window.getSharedProducts();
             
             const tbody = document.getElementById('table-products');
             if (!tbody) return;

@@ -10,6 +10,7 @@ const ACCOUNT_ID = process.env.CF_ACCOUNT_ID || "";
 const API_TOKEN = process.env.CF_API_TOKEN || "";
 const DB_ID = process.env.CF_D1_DATABASE_ID || "";
 const STORE_NAME = process.env.STORE_NAME || "POS Mastercare";
+const BRIDGE_SECRET = process.env.BRIDGE_SECRET || process.env.TUNNEL_REGISTER_SECRET || process.env.CF_D1_WORKER_SECRET || "";
 
 const D1_QUERY_URL = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/d1/database/${DB_ID}/query`;
 
@@ -18,7 +19,7 @@ let cachedAt = 0;
 
 async function getLiveTunnelUrl() {
   const now = Date.now();
-  if (now - cachedAt < 10000 && cachedUrl !== undefined) {
+  if (now - cachedAt < 60000 && cachedUrl) {
     return cachedUrl;
   }
   if (!ACCOUNT_ID || !API_TOKEN || !DB_ID) {
@@ -253,6 +254,16 @@ export default async function handler(req, res) {
 
   // 3. Endpoint đăng ký tunnel URL từ máy Windows
   if ((urlPath === "/api/tunnel/register" || urlPath === "/__tunnel__/register") && req.method === "POST") {
+    if (BRIDGE_SECRET) {
+      const auth = String(req.headers["authorization"] || "");
+      const customSecret = String(req.headers["x-bridge-secret"] || req.headers["x-tunnel-secret"] || "");
+      const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (bearer !== BRIDGE_SECRET && customSecret !== BRIDGE_SECRET) {
+        res.setHeader("Content-Type", "application/json");
+        res.status(401).send(JSON.stringify({ ok: false, error: "UNAUTHORIZED_BRIDGE", message: "Sai hoặc thiếu secret xác thực bridge" }));
+        return;
+      }
+    }
     const rawBody = await extractRequestBody(req);
     let payload = {};
     if (rawBody) {
@@ -316,6 +327,7 @@ export default async function handler(req, res) {
     forwardHeaders["host"] = targetUrl.host;
     forwardHeaders["x-forwarded-host"] = req.headers["host"] || "";
     forwardHeaders["x-forwarded-proto"] = "https";
+    forwardHeaders["accept-encoding"] = "gzip";
 
     const isBodyAllowed = req.method !== "GET" && req.method !== "HEAD";
     const bodyBuffer = isBodyAllowed ? await extractRequestBody(req) : null;
@@ -330,7 +342,7 @@ export default async function handler(req, res) {
       headers: forwardHeaders,
       body: bodyBuffer && bodyBuffer.length > 0 ? bodyBuffer : undefined,
       redirect: "manual",
-      signal: AbortSignal.timeout(25000),
+      signal: AbortSignal.timeout(55000),
     });
 
     // Chuyển tiếp status & headers
@@ -349,10 +361,14 @@ export default async function handler(req, res) {
       }
     }
 
-    // Luôn yêu cầu trình duyệt tải mới, không lưu cache cũ tránh dính bản tải dở
-    res.setHeader("cache-control", "no-cache, no-store, must-revalidate");
-    res.setHeader("pragma", "no-cache");
-    res.setHeader("expires", "0");
+    // Static fallback (nếu lọt vào proxy) cho phép cache; HTML & API giữ no-store
+    if (urlPath.startsWith("/static/")) {
+      res.setHeader("cache-control", "public, max-age=3600, stale-while-revalidate=86400");
+    } else {
+      res.setHeader("cache-control", "no-cache, no-store, must-revalidate");
+      res.setHeader("pragma", "no-cache");
+      res.setHeader("expires", "0");
+    }
 
     if (proxyResp.body) {
       const arrayBuffer = await proxyResp.arrayBuffer();

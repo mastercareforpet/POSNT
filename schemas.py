@@ -30,6 +30,7 @@ class OrderCreate(BaseModel):
     payments: Optional[List[PaymentSplitIn]] = None
     use_spa_wallet: Optional[bool] = False
     spa_wallet_amount: Optional[float] = 0
+    add_vat: Optional[bool] = False
 
 class OrderUpdate(BaseModel):
     customer_id: Optional[int] = None
@@ -39,6 +40,7 @@ class OrderUpdate(BaseModel):
     paid_amount: Optional[float] = None
     note: Optional[str] = None
     warehouse_id: Optional[int] = 1
+    add_vat: Optional[bool] = None
     items: Optional[List[OrderItemIn]] = None
 
 class ReturnItemSchema(BaseModel):
@@ -81,6 +83,7 @@ class ProductCreate(BaseModel):
     min_stock: Optional[float] = 5.0
     image_url: Optional[str] = ""
     requires_bom: Optional[int] = None
+    vat_rate: Optional[float] = 0.0
 
 class ProductUpdate(BaseModel):
     code: Optional[str] = None
@@ -94,6 +97,7 @@ class ProductUpdate(BaseModel):
     min_stock: Optional[float] = None
     image_url: Optional[str] = None
     requires_bom: Optional[int] = None
+    vat_rate: Optional[float] = None
 
 class ProductBulkStatusIn(BaseModel):
     product_ids: List[int]
@@ -700,12 +704,24 @@ class PancakeSellerUpdate(BaseModel):
 class KocInspectSheetRequest(BaseModel):
     sheet_url: str
 
+class KocInspectColumnsRequest(BaseModel):
+    sheet_url: str
+    tab_name: str
+
+class KocColumnMappingIn(BaseModel):
+    video_col: Optional[str] = ""
+    koc_col: Optional[str] = ""
+    product_col: Optional[str] = ""
+    views_col: Optional[str] = ""
+
 class KocCommissionRulesIn(BaseModel):
     min_views: int = Field(default=200, ge=0)
     kpi_deduct_videos: int = Field(default=0, ge=0)
     rate_per_video: float = Field(default=10000, ge=0)
     viral_min_views: int = Field(default=1000, ge=0)
     viral_bonus: float = Field(default=0, ge=0)
+    manual_adjust_videos: int = Field(default=0)
+    grace_days_prev_month: int = Field(default=5, ge=0, le=60)
 
 class KocSourceSaveRequest(BaseModel):
     id: Optional[int] = None
@@ -715,6 +731,7 @@ class KocSourceSaveRequest(BaseModel):
     staff_id: Optional[int] = None
     koc_tab_name: Optional[str] = ""
     video_tab_name: Optional[str] = ""
+    column_mapping: Optional[KocColumnMappingIn] = None
     rules: Optional[KocCommissionRulesIn] = None
 
 class KocManualVideoAddRequest(BaseModel):
@@ -724,9 +741,17 @@ class KocManualVideoAddRequest(BaseModel):
     product_note: Optional[str] = ""
 
 class KocVideoUpdateRequest(BaseModel):
-    views: int = Field(ge=0)
-    status: Optional[str] = "OK"
+    views: Optional[int] = Field(default=None, ge=0)
+    status: Optional[str] = None
     product_note: Optional[str] = None
+    manual_kpi: Optional[int] = Field(default=None, ge=-1, le=1)
+
+class KocBulkKpiRequest(BaseModel):
+    video_ids: Optional[List[int]] = None
+    manual_kpi: int = Field(default=1, ge=-1, le=1)
+    mode: Optional[str] = None
+    source_id: Optional[int] = None
+    month: Optional[str] = None
 
 class QuickDraftRequest(BaseModel):
     product_id: Optional[int] = None

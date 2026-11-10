@@ -1,5 +1,6 @@
 """HRM: hồ sơ lương, chấm công (import máy vân tay), tăng ca, tạm ứng, hoa hồng spa, bảng lương."""
 import json
+import os
 from datetime import date, datetime
 from typing import List, Optional
 
@@ -501,7 +502,10 @@ def batch_grant_accounts(body: BatchAccountsIn, user=Depends(require_permission(
         uname = (item.username or "").strip()
         pwd = (item.password or "123456").strip()
         role = (item.role or "staff").strip()
-        if role not in ("owner", "cashier", "accountant", "warehouse", "staff"):
+        if role == "owner":
+            errors.append(f"NV ID #{item.staff_id}: không thể cấp vai trò Chủ tiệm qua HRM")
+            continue
+        if role not in ("cashier", "accountant", "warehouse", "staff"):
             role = "staff"
         if not uname:
             errors.append(f"NV ID #{item.staff_id}: thiếu tên đăng nhập")
@@ -510,10 +514,13 @@ def batch_grant_accounts(body: BatchAccountsIn, user=Depends(require_permission(
             errors.append(f"'{uname}': mật khẩu phải từ 6 ký tự")
             continue
 
-        cur.execute("SELECT id, name FROM staff WHERE id = ?", (item.staff_id,))
+        cur.execute("SELECT id, name, role FROM staff WHERE id = ?", (item.staff_id,))
         st = cur.fetchone()
         if not st:
             errors.append(f"NV ID #{item.staff_id}: không tồn tại")
+            continue
+        if st["id"] == 1 or st["role"] == "owner":
+            errors.append(f"NV ID #{item.staff_id}: không thể sửa tài khoản Chủ tiệm qua HRM")
             continue
 
         cur.execute("SELECT id, name FROM staff WHERE LOWER(username) = LOWER(?) AND id != ?", (uname, item.staff_id))
@@ -550,15 +557,19 @@ def quick_grant_account(staff_id: int, body: QuickAccountIn, user=Depends(requir
     if len(pwd) < 6:
         raise HTTPException(400, "Mật khẩu phải từ 6 ký tự trở lên")
     role = body.role or "staff"
-    if role not in ("owner", "cashier", "accountant", "warehouse", "staff"):
+    if role == "owner":
+        raise HTTPException(403, "Không thể cấp vai trò Chủ tiệm qua tính năng HRM")
+    if role not in ("cashier", "accountant", "warehouse", "staff"):
         role = "staff"
 
     from routers.auth import pwd_ctx
     conn = get_db(); cur = conn.cursor()
-    cur.execute("SELECT id, name, username FROM staff WHERE id = ?", (staff_id,))
+    cur.execute("SELECT id, name, username, role FROM staff WHERE id = ?", (staff_id,))
     staff = cur.fetchone()
     if not staff:
         conn.close(); raise HTTPException(404, "Không tìm thấy nhân viên")
+    if staff["id"] == 1 or staff["role"] == "owner":
+        conn.close(); raise HTTPException(403, "Không thể sửa tài khoản Chủ tiệm qua tính năng HRM")
 
     cur.execute("SELECT id FROM staff WHERE LOWER(username) = LOWER(?) AND id != ?", (uname, staff_id))
     if cur.fetchone():
@@ -1475,7 +1486,21 @@ def _load_dept_comm_policies(cur):
     return DEFAULT_DEPT_COMM_POLICIES
 
 
+_STAFF_COMM_COLS_READY: set = set()
+
+
 def _ensure_staff_comm_cols(cur):
+    db_key = None
+    try:
+        conn = getattr(cur, "connection", None)
+        if conn is not None and hasattr(conn, "execute"):
+            r = conn.execute("PRAGMA database_list").fetchone()
+            if r and len(r) >= 3 and r[2] and os.path.exists(str(r[2])):
+                db_key = (str(r[2]), os.stat(str(r[2])).st_ctime_ns)
+    except Exception:
+        db_key = None
+    if db_key and db_key in _STAFF_COMM_COLS_READY:
+        return
     cur.execute("PRAGMA table_info(staff)")
     cols = {r[1] for r in cur.fetchall()}
     if "commission_policy_mode" not in cols:
@@ -1488,6 +1513,8 @@ def _ensure_staff_comm_cols(cur):
         cur.execute("ALTER TABLE staff ADD COLUMN spa_commission_tier TEXT DEFAULT 'official'")
     if "spa_commission_profile_id" not in cols:
         cur.execute("ALTER TABLE staff ADD COLUMN spa_commission_profile_id TEXT DEFAULT ''")
+    if db_key:
+        _STAFF_COMM_COLS_READY.add(db_key)
 
 
 # ── Xem & Tính Hoa Hồng Tổng Hợp (POS + Spa + Sàn TMĐT + KOC) ──
@@ -1565,7 +1592,7 @@ def get_commissions_breakdown(
         FROM orders
         WHERE staff_id IS NOT NULL
           AND COALESCE(status, '') NOT IN ({ph})
-          AND datetime(created_at, '+7 hours') BETWEEN ? AND ?
+          AND created_at >= datetime(?, '-7 hours') AND created_at < datetime(?, '-7 hours', '+1 second')
         GROUP BY staff_id
     """, (*EXCLUDED_ORDER_STATUSES, from_dt, to_dt))
     pos_order_counts = {r["staff_id"]: r["cnt"] for r in cur.fetchall()}
@@ -1676,6 +1703,9 @@ def get_commissions_breakdown(
             "pancake_commission": pk_comm,
             "koc_videos": int(kc_info.get("videos") or 0),
             "koc_qualified_videos": int(kc_info.get("qualified_videos") or 0),
+            "koc_auto_qualified_videos": int(kc_info.get("auto_qualified_videos") or 0),
+            "koc_manual_approved_videos": int(kc_info.get("manual_approved_videos") or 0),
+            "koc_payable_videos": int(kc_info.get("payable_videos") or 0),
             "koc_commission": kc_comm,
             "spa_tickets": spa_tickets,
             "spa_revenue": spa_rev,
@@ -1728,6 +1758,9 @@ def get_commissions_breakdown(
             "pancake_commission": 0,
             "koc_videos": 0,
             "koc_qualified_videos": 0,
+            "koc_auto_qualified_videos": 0,
+            "koc_manual_approved_videos": 0,
+            "koc_payable_videos": 0,
             "koc_commission": 0,
             "spa_tickets": int(sp_info.get("tickets") or 0),
             "spa_revenue": round(float(sp_info.get("service_revenue") or 0)),
@@ -1773,6 +1806,118 @@ def get_commissions_breakdown(
     }
 
 
+@router.get("/commissions/{month}/export-excel")
+def export_commissions_breakdown_excel(
+    month: str,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    user=Depends(require_permission(PERM)),
+):
+    import io
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    data = get_commissions_breakdown(month=month, date_from=date_from, date_to=date_to, user=user)
+    items = data.get("items") or []
+    summ = data.get("summary") or {}
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Hoa Hồng & Tip"
+
+    ws.append([f"BẢNG TỔNG HỢP HOA HỒNG & TIP NHÂN VIÊN — KỲ {data['month']} ({data['date_from']} -> {data['date_to']})"])
+    ws["A1"].font = Font(bold=True, size=13, color="0F172A")
+    ws.append([])
+
+    headers = [
+        "STT", "Mã NV", "Họ Tên Nhân Viên", "Bộ Phận", "Chức Vụ",
+        "Đơn POS", "Doanh Số Thuần POS (đ)", "% POS", "Hoa Hồng POS (đ)",
+        "Đơn Pancake", "Doanh Thu Pancake (đ)", "Mốc KPI Pancake (đ)", "Thưởng + HH Pancake (đ)",
+        "Tổng Video KOC", "Video KOC Tính Thưởng", "Hoa Hồng Video KOC (đ)",
+        "Phiếu Spa", "Doanh Thu Spa (đ)", "Hoa Hồng Spa (đ)", "Tiền Tip Spa (đ)",
+        "TỔNG HOA HỒNG & TIP (đ)",
+    ]
+    ws.append(headers)
+    hdr_fill = PatternFill("solid", fgColor="0284C7")
+    hdr_font = Font(bold=True, color="FFFFFF")
+    for c_i in range(1, len(headers) + 1):
+        cell = ws.cell(3, c_i)
+        cell.fill = hdr_fill
+        cell.font = hdr_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    money_cols = (7, 9, 11, 12, 13, 16, 18, 19, 20, 21)
+    for idx, it in enumerate(items, start=1):
+        ws.append([
+            idx,
+            it.get("employee_code") or "",
+            it.get("name") or "",
+            it.get("department") or "",
+            it.get("position") or "",
+            int(it.get("pos_orders") or 0),
+            round(float(it.get("pos_net") or 0)),
+            float(it.get("commission_rate") or 0),
+            round(float(it.get("pos_commission") or 0)),
+            int(it.get("pancake_orders") or 0),
+            round(float(it.get("pancake_revenue") or 0)),
+            round(float(it.get("pancake_threshold") or 0)),
+            round(float(it.get("pancake_commission") or 0)),
+            int(it.get("koc_videos") or 0),
+            int(it.get("koc_payable_videos") or 0),
+            round(float(it.get("koc_commission") or 0)),
+            int(it.get("spa_tickets") or 0),
+            round(float(it.get("spa_revenue") or 0)),
+            round(float(it.get("spa_commission") or 0)),
+            round(float(it.get("spa_tips") or 0)),
+            round(float(it.get("total_commission") or 0)),
+        ])
+        r_i = ws.max_row
+        for mc in money_cols:
+            ws.cell(r_i, mc).number_format = "#,##0"
+
+    ws.append([
+        "", "", "TỔNG CỘNG TOÀN SHOP", "", "",
+        int(summ.get("pos_orders_total") or 0),
+        round(float(summ.get("pos_net_total") or 0)),
+        "",
+        round(float(summ.get("pos_commission_total") or 0)),
+        sum(int(x.get("pancake_orders") or 0) for x in items),
+        round(float(summ.get("pancake_revenue_total") or 0)),
+        "",
+        sum(round(float(x.get("pancake_commission") or 0)) for x in items),
+        sum(int(x.get("koc_videos") or 0) for x in items),
+        sum(int(x.get("koc_payable_videos") or 0) for x in items),
+        sum(round(float(x.get("koc_commission") or 0)) for x in items),
+        sum(int(x.get("spa_tickets") or 0) for x in items),
+        round(float(summ.get("spa_revenue_total") or 0)),
+        round(float(summ.get("spa_commission_total") or 0)),
+        round(float(summ.get("spa_tips_total") or 0)),
+        round(float(summ.get("grand_total") or 0)),
+    ])
+    tr = ws.max_row
+    tot_fill = PatternFill("solid", fgColor="DCFCE7")
+    tot_font = Font(bold=True, color="0F172A")
+    for c_i in range(1, len(headers) + 1):
+        ws.cell(tr, c_i).fill = tot_fill
+        ws.cell(tr, c_i).font = tot_font
+    for mc in money_cols:
+        ws.cell(tr, mc).number_format = "#,##0"
+
+    widths = [6, 10, 24, 20, 16, 10, 18, 9, 16, 12, 18, 18, 18, 13, 16, 18, 10, 16, 16, 15, 20]
+    for i_w, w_val in enumerate(widths, start=1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i_w)].width = w_val
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    fname = f"Bang_Hoa_Hong_HRM_{data['month'].replace('-', '_')}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
 def _recalc_staff_orders_comm(cur, staff_id: int, rate: float, month: str | None):
     if not month:
         return
@@ -1782,7 +1927,7 @@ def _recalc_staff_orders_comm(cur, staff_id: int, rate: float, month: str | None
             UPDATE orders
             SET commission_amount = ROUND(MAX(0, COALESCE(total_amount,0) - COALESCE(discount,0)) * ? / 100.0)
             WHERE staff_id = ?
-              AND datetime(created_at, '+7 hours') BETWEEN ? AND ?
+              AND created_at >= datetime(?, '-7 hours') AND created_at < datetime(?, '-7 hours', '+1 second')
         """, (rate, staff_id, f"{first.isoformat()} 00:00:00", f"{last.isoformat()} 23:59:59"))
     except Exception:
         pass

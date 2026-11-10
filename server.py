@@ -273,13 +273,26 @@ def apply_system_update(user=Depends(require_role("owner", "admin"))):
         username = user.get("username", "admin") if isinstance(user, dict) else getattr(user, "username", "admin")
         lock.write_text(f"{username} {datetime.datetime.now():%Y-%m-%d %H:%M:%S}", encoding="utf-8")
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        log = open(UPDATE_DIR / f"update_{stamp}.log", "w", encoding="utf-8", errors="replace")
+        log_path = UPDATE_DIR / f"update_{stamp}.log"
+        vbs_runner = APP_ROOT / "deploy" / "run_update_hidden.vbs"
         base = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
         si = subprocess.STARTUPINFO()
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 0  # SW_HIDE: triệt tiêu hoàn toàn cửa sổ đen
-        kw = dict(cwd=str(APP_ROOT), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, startupinfo=si)
-        args = ["cmd", "/c", str(deploy_bat), "/auto"]
+        if vbs_runner.exists():
+            args = ["wscript.exe", "//B", "//NoLogo", str(vbs_runner), str(log_path), str(deploy_bat), "/auto"]
+            kw = dict(
+                cwd=str(APP_ROOT),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                startupinfo=si,
+                close_fds=True,
+            )
+        else:
+            log = open(log_path, "w", encoding="utf-8", errors="replace")
+            args = ["cmd", "/c", str(deploy_bat), "/auto"]
+            kw = dict(cwd=str(APP_ROOT), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, startupinfo=si)
         try:
             # Thoát khỏi job object của Task Scheduler để không bị giết khi server tắt
             subprocess.Popen(args, creationflags=base | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kw)
@@ -474,15 +487,31 @@ def get_active_live_tunnel_url() -> str:
 async def register_tunnel(request: Request):
     """Máy chủ Windows gọi endpoint này để đăng ký link Tunnel trực tiếp lên Vercel/D1 mà không cần file .cf_auth.json.
 
-    Bảo mật: trang chủ "/" sẽ chuyển hướng (307) sang link đăng ký ở đây, nên BẮT BUỘC có header
-    X-Tunnel-Key khớp biến môi trường POS_TUNNEL_REGISTER_KEY. Chưa đặt khóa -> từ chối mọi yêu cầu
-    (trước đây ai cũng gọi được -> kẻ lạ có thể chuyển hướng khách sang trang giả mạo).
+    Bảo mật: trang chủ "/" sẽ chuyển hướng (307) sang link đăng ký ở đây, nên BẮT BUỘC có khóa:
+    - X-Tunnel-Key khớp POS_TUNNEL_REGISTER_KEY (>= 24 ký tự), hoặc
+    - X-Bridge-Secret / X-Tunnel-Secret / Bearer khớp BRIDGE_SECRET / TUNNEL_REGISTER_SECRET / CF_D1_WORKER_SECRET.
+    Chưa đặt khóa nào -> từ chối mọi yêu cầu (không để mở cho kẻ lạ chuyển hướng khách sang trang giả mạo).
     """
     import hmac
-    expected = os.environ.get("POS_TUNNEL_REGISTER_KEY") or ""
-    given = request.headers.get("x-tunnel-key") or ""
-    if len(expected) < 24 or not hmac.compare_digest(expected, given):
+    tunnel_key = os.environ.get("POS_TUNNEL_REGISTER_KEY") or ""
+    bridge_secret = (
+        os.environ.get("BRIDGE_SECRET")
+        or os.environ.get("TUNNEL_REGISTER_SECRET")
+        or os.environ.get("CF_D1_WORKER_SECRET")
+        or ""
+    )
+    auth_hdr = request.headers.get("authorization", "")
+    bearer = auth_hdr[7:].strip() if auth_hdr.startswith("Bearer ") else ""
+    custom_hdr = request.headers.get("x-bridge-secret", "") or request.headers.get("x-tunnel-secret", "")
+    ok_tunnel_key = len(tunnel_key) >= 24 and hmac.compare_digest(tunnel_key, request.headers.get("x-tunnel-key") or "")
+    ok_bridge = bool(bridge_secret) and (
+        hmac.compare_digest(bridge_secret, bearer) or hmac.compare_digest(bridge_secret, custom_hdr)
+    )
+    if not (ok_tunnel_key or ok_bridge):
+        if bridge_secret:
+            raise HTTPException(status_code=401, detail="Sai hoặc thiếu secret xác thực bridge")
         raise HTTPException(status_code=403, detail="Thiếu hoặc sai khóa đăng ký tunnel")
+
     try:
         payload = await request.json()
     except Exception:

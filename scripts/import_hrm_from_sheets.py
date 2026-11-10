@@ -5,7 +5,6 @@ import os
 import re
 import sqlite3
 import sys
-import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -83,9 +82,17 @@ def parse_vn_date(val):
 
 def fetch_csv(gid, sheet_id=SHEET_ID):
     url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=csv&gid={gid}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    raw = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", errors="ignore")
+    raw = _http_get_bytes(url, timeout=20).decode("utf-8", errors="ignore")
     return list(csv.reader(io.StringIO(raw)))
+
+
+def _http_get_bytes(url, timeout):
+    """Tai noi dung URL. Dung httpx (chay ca tren may lan Cloudflare Workers, noi urllib khong co socket)."""
+    import httpx
+
+    resp = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout, follow_redirects=True)
+    resp.raise_for_status()
+    return resp.content
 
 
 def _cell_str(row, idx) -> str:
@@ -304,8 +311,7 @@ def fetch_and_import_from_google_sheet(cur, sheet_url_or_id: str = None):
     staff_rows, adj_rows, punch_rows = None, None, None
 
     try:
-        req = urllib.request.Request(xlsx_url, headers={"User-Agent": "Mozilla/5.0"})
-        content = urllib.request.urlopen(req, timeout=25).read()
+        content = _http_get_bytes(xlsx_url, timeout=25)
         wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True, read_only=True)
         sheet_lookup = {name.strip().upper(): name for name in wb.sheetnames}
 

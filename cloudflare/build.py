@@ -22,6 +22,7 @@ APP_FILES = [
     "logger_config.py", "activity_logger.py", "version_helper.py", "backup_service.py",
 ]
 APP_DIRS = ["routers", "services"]
+APP_SCRIPTS = ["scripts/import_hrm_from_sheets.py"]
 EMBED_FILES = ["version.json"]
 # Giao dien HTML lon (index.html 1,4 MB) dat o Workers Assets (khong tinh vao gioi han 3 MB code),
 # Durable Object tai ve bo nho luc khoi dong (cloudflare/entry.py).
@@ -51,6 +52,9 @@ def build_src():
         for p in (ROOT / d).rglob("*.py"):
             if "__pycache__" not in p.parts:
                 wanted[SRC / p.relative_to(ROOT)] = p
+    # Vai module trong scripts/ duoc app goi truc tiep (nhap NV tu Google Sheets)
+    for rel in APP_SCRIPTS:
+        wanted[SRC / rel] = ROOT / rel
     for dst, src in wanted.items():
         _write_if_changed(dst, src.read_bytes())
     # passlib rut gon (chi bcrypt) thay goi passlib day du -> tiet kiem ~280 KB

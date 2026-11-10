@@ -111,6 +111,10 @@ def _koc_db_key(cur):
                 if os.path.exists(db_file):
                     st = os.stat(db_file)
                     return (db_file, st.st_ctime_ns)
+        # Cloudflare Durable Object: khong co file DB -> nhan dien theo kho luu tru cua Durable Object
+        storage = getattr(conn, "_storage", None)
+        if storage is not None:
+            return ("durable-object", id(storage))
     except Exception:
         pass
     return None

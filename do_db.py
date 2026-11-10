@@ -328,6 +328,9 @@ class DOCursor:
                 return self
         if len(params) > MAX_BOUND_PARAMS:
             s, params = inline_params(s, params), []
+        trace = self._conn._trace
+        if trace is not None:
+            trace(s)
         try:
             cols, rows, written = _exec(self._conn._storage, s, params)
         except Exception as e:  # noqa: BLE001
@@ -386,6 +389,11 @@ class DOConnection:
         self._storage = storage
         self.row_factory = None
         self.isolation_level = ""
+        self._trace = None
+
+    def set_trace_callback(self, callback):
+        """Giong sqlite3.Connection.set_trace_callback: goi callback(sql) truoc moi cau lenh."""
+        self._trace = callback
 
     def cursor(self):
         return DOCursor(self)

@@ -41,14 +41,9 @@ def _write_bundled_files():
 
 def _patch_no_threads():
     """Workers khong co thread: endpoint `def` chay thang, boc trong transaction cua Durable Object."""
-    import anyio.to_thread
-
     import do_db
 
-    async def run_sync(func, *args, abandon_on_cancel=False, cancellable=None, limiter=None):
-        return do_db.run_in_transaction(func, *args)
-
-    anyio.to_thread.run_sync = run_sync
+    do_db.install_fastapi_transaction_patch()
 
 
 def _patch_sync_http_guard():

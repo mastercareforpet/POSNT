@@ -116,6 +116,24 @@ def run_in_transaction(fn, *args, **kwargs):
         _REQ["rollback"] = False
 
 
+def install_fastapi_transaction_patch():
+    """Endpoint/dependency `def` cua FastAPI chay thang (khong thread) va boc trong transaction.
+
+    Dung o ca Cloudflare (cloudflare/entry.py) lan mo phong pytest (POS_DB_BACKEND=do_fake)
+    de test phan anh dung hanh vi that: loi giua chung -> hoan tac toan bo.
+    """
+    import anyio.to_thread
+
+    if getattr(anyio.to_thread.run_sync, "_pos_do_patched", False):
+        return
+
+    async def run_sync(func, *args, abandon_on_cancel=False, cancellable=None, limiter=None):
+        return run_in_transaction(func, *args)
+
+    run_sync._pos_do_patched = True
+    anyio.to_thread.run_sync = run_sync
+
+
 def connect():
     storage = current_storage()
     if storage is None:

@@ -105,6 +105,11 @@ from routers.ai_assistant import router as ai_assistant_router
 from routers.marketplace import router as marketplace_router
 from routers.hrm import router as hrm_router
 
+if os.environ.get("POS_DB_BACKEND") == "do_fake":
+    # Mo phong Cloudflare khi chay pytest: endpoint `def` chay trong transaction nhu ban that
+    import do_db as _do_db
+    _do_db.install_fastapi_transaction_patch()
+
 app = FastAPI(title="POS KiotViet Offline")
 
 app.add_middleware(

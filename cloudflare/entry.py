@@ -29,6 +29,24 @@ def _env_str(env, name, default=""):
     return str(v)
 
 
+_ASSET_TEMPLATES = ["index.html", "pos.html", "pos_mobile.html"]
+
+
+async def _load_templates_from_assets(env):
+    """Tai templates/*.html tu Workers Assets (/_tpl/) vao bo nho - giu goi code duoi 3 MB."""
+    for name in _ASSET_TEMPLATES:
+        path = os.path.join(_WORKDIR, "templates", name)
+        if os.path.exists(path):
+            continue
+        resp = await env.ASSETS.fetch(f"https://assets.local/_tpl/{name}")
+        if int(resp.status) != 200:
+            continue
+        text = await resp.text()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(text))
+
+
 def _write_bundled_files():
     """Chep templates/ va cac file can doc bang open() vao bo nho (MEMFS) cua Pyodide."""
     import cf_files
@@ -94,6 +112,8 @@ class PosStore(DurableObject):
         from workers import asgi
 
         do_db.bind_storage(self.ctx.storage)
+        if _BOOTED["app"] is None:
+            await _load_templates_from_assets(self.env)
         app = _boot(self.env)
         return await asgi.fetch(app, request, self.env)
 

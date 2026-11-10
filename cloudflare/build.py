@@ -22,11 +22,14 @@ APP_FILES = [
     "logger_config.py", "activity_logger.py", "version_helper.py", "backup_service.py",
 ]
 APP_DIRS = ["routers", "services"]
-EMBED_FILES = ["templates/index.html", "templates/pos.html", "templates/pos_mobile.html", "version.json"]
+EMBED_FILES = ["version.json"]
+# Giao dien HTML lon (index.html 1,4 MB) dat o Workers Assets (khong tinh vao gioi han 3 MB code),
+# Durable Object tai ve bo nho luc khoi dong (cloudflare/entry.py).
+ASSET_TEMPLATES = ["templates/index.html", "templates/pos.html", "templates/pos_mobile.html"]
 
 DEPS = [
-    "fastapi", "pydantic", "starlette", "pyjwt", "passlib", "bcrypt", "openpyxl",
-    "pillow", "qrcode", "httpx", "python-dotenv", "python-multipart", "workers-runtime-sdk",
+    "fastapi", "pydantic", "starlette", "pyjwt", "bcrypt", "openpyxl",
+    "httpx", "python-dotenv", "python-multipart", "workers-runtime-sdk",
 ]
 PYODIDE_INDEX = "https://index.pyodide.org/0.28.3"
 
@@ -50,6 +53,11 @@ def build_src():
                 wanted[SRC / p.relative_to(ROOT)] = p
     for dst, src in wanted.items():
         _write_if_changed(dst, src.read_bytes())
+    # passlib rut gon (chi bcrypt) thay goi passlib day du -> tiet kiem ~280 KB
+    for p in (CF / "shims").rglob("*.py"):
+        dst = SRC / p.relative_to(CF / "shims")
+        wanted[dst] = p
+        _write_if_changed(dst, p.read_bytes())
     keep = set(wanted) | {SRC / "cf_files.py"}
     for p in list(SRC.rglob("*.py")):
         if p not in keep:
@@ -71,6 +79,10 @@ def build_public():
     if PUBLIC.exists():
         shutil.rmtree(PUBLIC)
     shutil.copytree(ROOT / "static", PUBLIC / "static", ignore=shutil.ignore_patterns("mockups"))
+    for rel in ASSET_TEMPLATES:
+        dst = PUBLIC / "_tpl" / Path(rel).name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, dst)
 
 
 def build_deps():
@@ -84,6 +96,27 @@ def build_deps():
         "--only-binary", ":all:", *DEPS,
     ], check=True, cwd=str(CF))
     (target / "pyvenv.cfg").touch()
+    trim_deps(target)
+
+
+# Goi Workers Free gioi han code 3 MB (nen gzip) -> bo phan thu vien khong dung tren Cloudflare.
+TRIM_DIRS = [
+    "PIL", "pillow.libs",          # chi dung nen logo (co fallback giu anh goc)
+    "qrcode",                       # chi dung o trang trang thai may chu tai tiem
+    "bin",                          # file chay dong lenh cua cac goi, Workers khong dung
+]
+
+
+def trim_deps(target: Path):
+    for rel in TRIM_DIRS:
+        p = target / rel
+        if p.exists():
+            shutil.rmtree(p)
+    for p in list(target.rglob("*")):
+        if p.is_dir() and p.name in ("tests", "__pycache__") and p.exists():
+            shutil.rmtree(p, ignore_errors=True)
+        elif p.is_file() and p.suffix in (".pyi", ".pyc"):
+            p.unlink()
 
 
 if __name__ == "__main__":

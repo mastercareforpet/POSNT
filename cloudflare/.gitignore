@@ -4,3 +4,5 @@ python_modules/
 .wrangler/
 node_modules/
 .dev.vars
+
+secrets-*.txt

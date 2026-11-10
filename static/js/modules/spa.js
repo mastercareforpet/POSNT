@@ -902,9 +902,35 @@
         }
         window.deleteSelectedSpaTickets = deleteSelectedSpaTickets;
 
+        function openSpaBulkCheckoutFromToolbar() {
+            if (!selectedSpaTicketIds || selectedSpaTicketIds.size === 0) {
+                alert('Vui lòng tích chọn các bé cần thu tiền / trả bé!');
+                return;
+            }
+            const targetIds = Array.from(selectedSpaTicketIds);
+            const tickets = targetIds.map(id => (allPetServiceTickets || []).find(t => t.id === id)).filter(Boolean);
+            if (tickets.length === 0) return;
+            const firstTarget = tickets.find(t => t.payment_status !== 'paid') || tickets[0];
+            openSpaCheckoutModal(firstTarget.id);
+        }
+        window.openSpaBulkCheckoutFromToolbar = openSpaBulkCheckoutFromToolbar;
+
         async function applyBulkPetServiceStatus(newStatus) {
             if (!newStatus || selectedSpaTicketIds.size === 0) return;
             const targetIds = Array.from(selectedSpaTicketIds);
+
+            // 2a: Chặn đổi "Đã về" nếu trong các bé có bé chưa thanh toán
+            if (newStatus === 'checked_out') {
+                const unpaid = targetIds.map(id => (allPetServiceTickets || []).find(t => t.id === id))
+                                        .filter(t => t && t.payment_status !== 'paid');
+                if (unpaid.length > 0) {
+                    const msg = `Có ${unpaid.length} bé chưa thanh toán (${unpaid.map(t => '#' + (t.ticket_number || t.id)).join(', ')}). Vui lòng thu tiền trước khi cho bé về!`;
+                    if (window.showToast) showToast(msg, 'warning');
+                    else alert(msg);
+                    openSpaCheckoutModal(unpaid[0].id);
+                    return;
+                }
+            }
             
             targetIds.forEach(id => {
                 const t = (allPetServiceTickets || []).find(item => item.id === id);
@@ -1796,7 +1822,7 @@
                     const phoneTokens = typeof window.buildContactPhoneSearchTokens === 'function'
                         ? window.buildContactPhoneSearchTokens(t.customer_phone)
                         : String(t.customer_phone || '');
-                    const hay = `${t.code||''} ${t.customer_name||''} ${t.customer_phone||''} ${phoneTokens} ${t.pet_name||''} ${t.service_type||''} ${t.staff_cutter||''} ${t.staff_worker_1||''} ${t.staff_dyer||''} ${t.staff_receiver||''}`.toLowerCase();
+                    const hay = `${t.code||''} ${t.customer_name||''} ${t.customer_phone||''} ${phoneTokens} ${t.pet_name||''} ${t.service_type||''} ${t.staff_cutter||''} ${t.staff_worker_1||''} ${t.staff_worker_2||''} ${t.staff_dyer||''} ${t.staff_receiver||''}`.toLowerCase();
                     const qDigits = q.replace(/\D+/g, '');
                     const matchText = hay.includes(q) || (typeof removeVietnameseTones === 'function' && removeVietnameseTones(hay).includes(removeVietnameseTones(q)));
                     const matchDigits = qDigits.length >= 3 && phoneTokens.includes(qDigits);
@@ -1960,7 +1986,7 @@
                 let staffDisplay = [];
                 if (t.staff_receiver) staffDisplay.push(`<span class="text-sky-700 font-bold" title="Nhận">📥 ${t.staff_receiver}</span>`);
                 if (t.staff_cutter) staffDisplay.push(`<span class="text-sky-700 font-bold" title="Cắt">✂️ ${t.staff_cutter}</span>`);
-                if (t.staff_worker_1) staffDisplay.push(`<span class="text-sky-700" title="Tắm/Làm 1">🛁 ${t.staff_worker_1}</span>`);
+                if (spaBathNames(t)) staffDisplay.push(`<span class="text-sky-700" title="Tắm">🛁 ${spaBathNames(t)}</span>`);
                 if (t.staff_dyer) staffDisplay.push(`<span class="text-amber-700" title="Nhuộm">🎨 ${t.staff_dyer}</span>`);
                 const staffHtml = staffDisplay.length > 0 ? staffDisplay.join('<br>') : '<span class="text-gray-400 ">Chưa phân công</span>';
 
@@ -2125,7 +2151,7 @@
                     const phoneTokens = typeof window.buildContactPhoneSearchTokens === 'function'
                         ? window.buildContactPhoneSearchTokens(t.customer_phone)
                         : String(t.customer_phone || '');
-                    const hay = `${t.code||''} ${t.customer_name||''} ${t.customer_phone||''} ${phoneTokens} ${t.pet_name||''} ${t.service_type||''} ${t.staff_cutter||''} ${t.staff_worker_1||''} ${t.staff_dyer||''} ${t.staff_receiver||''}`.toLowerCase();
+                    const hay = `${t.code||''} ${t.customer_name||''} ${t.customer_phone||''} ${phoneTokens} ${t.pet_name||''} ${t.service_type||''} ${t.staff_cutter||''} ${t.staff_worker_1||''} ${t.staff_worker_2||''} ${t.staff_dyer||''} ${t.staff_receiver||''}`.toLowerCase();
                     const qDigits = q.replace(/\D+/g, '');
                     const matchText = hay.includes(q) || (typeof removeVietnameseTones === 'function' && removeVietnameseTones(hay).includes(removeVietnameseTones(q)));
                     const matchDigits = qDigits.length >= 3 && phoneTokens.includes(qDigits);
@@ -2152,7 +2178,7 @@
                     let staffPills = [];
                     if (t.staff_receiver) staffPills.push(`<span class="text-sky-700 font-semibold">📥 ${t.staff_receiver}</span>`);
                     if (t.staff_cutter) staffPills.push(`<span class="text-sky-700 font-semibold">✂️ ${t.staff_cutter}</span>`);
-                    if (t.staff_worker_1) staffPills.push(`<span class="text-sky-700">🛁 ${t.staff_worker_1}</span>`);
+                    if (spaBathNames(t)) staffPills.push(`<span class="text-sky-700">🛁 ${spaBathNames(t)}</span>`);
                     if (t.staff_dyer) staffPills.push(`<span class="text-amber-700">🎨 ${t.staff_dyer}</span>`);
 
                     // Phụ thu
@@ -2444,7 +2470,7 @@
                 // Thợ phụ trách
                 let staffHtml = '';
                 if (t.staff_cutter) staffHtml += `<div class="font-bold text-sky-700">✂️ ${escapeSpaHtml(t.staff_cutter)}</div>`;
-                if (t.staff_worker_1) staffHtml += `<div class="text-xs text-sky-700">🛁 ${escapeSpaHtml(t.staff_worker_1)}</div>`;
+                if (spaBathNames(t)) staffHtml += `<div class="text-xs text-sky-700">🛁 ${escapeSpaHtml(spaBathNames(t))}</div>`;
                 if (t.staff_receiver) staffHtml += `<div class="text-xs text-sky-700">📥 ${escapeSpaHtml(t.staff_receiver)}</div>`;
                 if (!staffHtml) staffHtml = '<span class="text-gray-400 ">-</span>';
 
@@ -2604,6 +2630,131 @@
             };
         }
         window.getTicketStaffRoleConfig = getTicketStaffRoleConfig;
+
+        // ===== Bộ chọn nhiều thợ cho mỗi vai (chip + "+ Thêm Tắm 2") =====
+        // Lưu DB: mỗi cột 1 chuỗi tên cách ", ". Tắm: người 1 -> staff_worker_1, người 2+ -> staff_worker_2.
+        const SPA_STAFF_ROLES = [
+            { key: 'receiver', icon: '📥', label: 'Tiếp nhận / Trả bé', short: 'Nhận', multi: false },
+            { key: 'bath', icon: '🛁', label: 'Tắm / Sấy', short: 'Tắm', multi: true },
+            { key: 'cut', icon: '✂️', label: 'Cắt tỉa', short: 'Cắt', multi: true },
+            { key: 'dye', icon: '🎨', label: 'Nhuộm', short: 'Nhuộm', multi: true },
+        ];
+        let _spaStaffPick = null;
+
+        function splitSpaStaffNames(...vals) {
+            const out = [];
+            vals.join(',').split(',').forEach(p => {
+                const n = p.trim();
+                if (n && !out.some(x => x.toLowerCase() === n.toLowerCase())) out.push(n);
+            });
+            return out;
+        }
+        window.splitSpaStaffNames = splitSpaStaffNames;
+
+        function spaBathNames(t) {
+            return splitSpaStaffNames(t?.staff_worker_1 || '', t?.staff_worker_2 || '').join(', ');
+        }
+        window.spaBathNames = spaBathNames;
+
+        function initSpaStaffPicker(containerId, ticket) {
+            const cfg = getTicketStaffRoleConfig(ticket);
+            _spaStaffPick = {
+                containerId,
+                show: { receiver: true, bath: true, cut: cfg.needsCutter, dye: cfg.needsDyer },
+                sel: {
+                    receiver: splitSpaStaffNames(ticket?.staff_receiver || '').slice(0, 1),
+                    bath: splitSpaStaffNames(ticket?.staff_worker_1 || '', ticket?.staff_worker_2 || ''),
+                    cut: splitSpaStaffNames(ticket?.staff_cutter || ''),
+                    dye: splitSpaStaffNames(ticket?.staff_dyer || ''),
+                },
+                open: null,
+            };
+            renderSpaStaffPicker();
+        }
+        window.initSpaStaffPicker = initSpaStaffPicker;
+
+        function renderSpaStaffPicker() {
+            const st = _spaStaffPick;
+            const box = st && document.getElementById(st.containerId);
+            if (!box) return;
+            box.innerHTML = SPA_STAFF_ROLES.filter(r => st.show[r.key]).map(r => {
+                const list = st.sel[r.key];
+                const isDye = r.key === 'dye';
+                const chipCls = isDye ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-sky-100 text-sky-900 border-sky-300';
+                const chips = list.map((n, i) => `
+                    <span class="inline-flex items-center gap-1 border rounded-full pl-2.5 pr-1 py-0.5 text-xs font-bold ${chipCls}">
+                        ${r.multi ? `<span class="text-[10px] bg-sky-700 text-white rounded-full px-1.5">${i + 1}</span>` : ''}${escapeSpaHtml(n)}
+                        <button type="button" onclick="spaStaffPickRemove('${r.key}', ${i})" class="w-5 h-5 rounded-full bg-white/80 hover:bg-white text-slate-800 font-bold leading-none" title="Bỏ thợ này" aria-label="Bỏ ${escapeSpaHtml(n)}">×</button>
+                    </span>`).join('');
+                const canAdd = r.multi || list.length === 0;
+                const addBtn = canAdd ? `
+                    <button type="button" onclick="spaStaffPickToggle('${r.key}')" class="border border-dashed rounded-full px-2.5 py-0.5 text-xs font-bold ${isDye ? 'border-amber-500 text-amber-700' : 'border-sky-500 text-sky-700'} hover:bg-white">
+                        ${list.length ? `+ Thêm ${r.short} ${list.length + 1}` : '+ Chọn thợ'}
+                    </button>` : '';
+                const picker = st.open === r.key ? `
+                    <div class="mt-1.5 border border-slate-300 rounded-lg bg-white shadow-lg">
+                        <input type="text" id="${st.containerId}-q" oninput="spaStaffPickFilter('${r.key}', this.value)" placeholder="Gõ tên thợ..." class="w-full border-b border-slate-200 p-2 text-xs outline-none rounded-t-lg">
+                        <div id="${st.containerId}-opts" class="max-h-44 overflow-y-auto"></div>
+                    </div>` : '';
+                const note = (r.multi && list.length > 1) ? `<span class="text-[11px] font-semibold text-slate-600">Chia đều công / ${list.length} người</span>` : '';
+                return `
+                    <div class="border rounded-lg p-2 ${isDye ? 'border-amber-300 bg-amber-50/50' : 'border-slate-200'}">
+                        <div class="flex justify-between items-center text-xs font-bold text-slate-700"><span>${r.icon} ${r.label}</span>${note}</div>
+                        <div class="flex flex-wrap gap-1.5 mt-1.5 items-center">${chips || '<span class="text-xs text-slate-500 italic">Chưa phân công</span>'}${addBtn}</div>
+                        ${picker}
+                    </div>`;
+            }).join('');
+            if (st.open) {
+                spaStaffPickFilter(st.open, '');
+                setTimeout(() => document.getElementById(`${st.containerId}-q`)?.focus(), 0);
+            }
+        }
+
+        function spaStaffPickFilter(role, q) {
+            const st = _spaStaffPick;
+            const el = st && document.getElementById(`${st.containerId}-opts`);
+            if (!el) return;
+            const kw = String(q || '').trim().toLowerCase();
+            const used = st.sel[role].map(x => x.toLowerCase());
+            const rows = (allSpaStaffList || []).map((s, idx) => ({ s, idx }))
+                .filter(({ s }) => !kw || `${s.staff_code || ''} ${s.name || ''}`.toLowerCase().includes(kw));
+            el.innerHTML = rows.length ? rows.map(({ s, idx }) => {
+                const isUsed = used.includes(String(s.name || '').toLowerCase());
+                return `<div class="px-2.5 py-1.5 text-xs ${isUsed ? 'text-slate-400 cursor-not-allowed' : 'cursor-pointer hover:bg-sky-50 text-slate-800 font-semibold'}" ${isUsed ? '' : `onclick="spaStaffPickAdd('${role}', ${idx})"`}>${escapeSpaHtml(s.name)}${isUsed ? ' (đã chọn)' : ''}</div>`;
+            }).join('') : '<div class="px-2.5 py-2 text-xs text-slate-400">Không tìm thấy thợ</div>';
+        }
+
+        function spaStaffPickToggle(role) {
+            _spaStaffPick.open = _spaStaffPick.open === role ? null : role;
+            renderSpaStaffPicker();
+        }
+
+        function spaStaffPickAdd(role, staffIdx) {
+            const s = (allSpaStaffList || [])[staffIdx];
+            if (!s || !s.name) return;
+            const def = SPA_STAFF_ROLES.find(r => r.key === role);
+            if (!def.multi) _spaStaffPick.sel[role] = [];
+            _spaStaffPick.sel[role].push(s.name);
+            _spaStaffPick.open = null;
+            renderSpaStaffPicker();
+        }
+
+        function spaStaffPickRemove(role, i) {
+            _spaStaffPick.sel[role].splice(i, 1);
+            renderSpaStaffPicker();
+        }
+
+        function collectSpaStaffPicker() {
+            const s = _spaStaffPick.sel;
+            return {
+                staff_receiver: s.receiver[0] || '',
+                staff_worker_1: s.bath[0] || '',
+                staff_worker_2: s.bath.slice(1).join(', '),
+                staff_cutter: s.cut.join(', '),
+                staff_dyer: s.dye.join(', '),
+            };
+        }
+        Object.assign(window, { spaStaffPickFilter, spaStaffPickToggle, spaStaffPickAdd, spaStaffPickRemove, collectSpaStaffPicker });
 
         // Phần dịch vụ spa đủ điều kiện trừ Ví Spa (Chỉ áp dụng cho gói Combo VIP 1, VIP 2, VIP 3, Super VIP; không trừ phụ thu, nhuộm lông, dịch vụ lẻ, tip, hàng bán kèm)
         function spaPureServiceTotal(t) {
@@ -3029,26 +3180,7 @@
             } catch(e){}
 
             // Đổ danh sách thợ
-            const populateStaffSelect = (selId, selectedVal) => {
-                const sel = document.getElementById(selId);
-                if (!sel) return;
-                sel.innerHTML = '<option value="">-- Chưa chọn --</option>' + 
-                    (allSpaStaffList || []).map(s => {
-                        const val = `${s.staff_code} ${s.name}`;
-                        return `<option value="${val}" ${val === selectedVal ? 'selected' : ''}>${val}</option>`;
-                    }).join('');
-            };
-
-            populateStaffSelect('prog-staff-receiver', ticket.staff_receiver || '');
-            populateStaffSelect('prog-staff-worker1', ticket.staff_worker_1 || '');
-            populateStaffSelect('prog-staff-worker2', ticket.staff_worker_2 || '');
-            populateStaffSelect('prog-staff-cutter', ticket.staff_cutter || '');
-            populateStaffSelect('prog-staff-dyer', ticket.staff_dyer || '');
-            const progRoleCfg = getTicketStaffRoleConfig(ticket);
-            const progCutterWrap = document.getElementById('prog-staff-cutter')?.parentElement;
-            const progDyerWrap = document.getElementById('prog-staff-dyer')?.parentElement;
-            if (progCutterWrap) progCutterWrap.style.display = progRoleCfg.needsCutter ? '' : 'none';
-            if (progDyerWrap) progDyerWrap.style.display = progRoleCfg.needsDyer ? '' : 'none';
+            initSpaStaffPicker('prog-staff-picker', ticket);
 
             // Thông tin cơ bản
             document.getElementById('prog-ticket-id').value = ticket.id;
@@ -3113,11 +3245,7 @@
             if (!ticketId) return;
 
             const reqBody = {
-                staff_receiver: document.getElementById('prog-staff-receiver')?.value || '',
-                staff_worker_1: document.getElementById('prog-staff-worker1')?.value || '',
-                staff_worker_2: document.getElementById('prog-staff-worker2')?.value || '',
-                staff_cutter: document.getElementById('prog-staff-cutter')?.value || '',
-                staff_dyer: document.getElementById('prog-staff-dyer')?.value || '',
+                ...collectSpaStaffPicker(),
                 teeth_cleaning: parseFloat(document.getElementById('prog-teeth-cleaning')?.value) || 0,
                 art_cutting_fee: parseFloat(document.getElementById('prog-art-cutting')?.value) || 0,
                 surcharge: parseFloat(document.getElementById('prog-surcharge')?.value) || 0,
@@ -4072,14 +4200,19 @@
             populateServicePackageDropdowns();
             renderQuickSurchargeButtons();
 
-            // Đảm bảo nạp sẵn danh sách khách hàng nếu chưa có
-            if (!window.allContacts || window.allContacts.length === 0) {
-                fetch('/api/contacts').then(r => r.json()).then(data => {
+            // Nạp gọn 40 khách gần nhất (compact=1, ~6 KB) thay vì kéo nguyên bảng 13.000 khách (~4,8 MB)
+            if (typeof posContacts !== 'undefined' && Array.isArray(posContacts) && posContacts.length > 0) {
+                const supps = Array.isArray(window.allContacts) ? window.allContacts.filter(c => c.type === 'supplier') : [];
+                window.allContacts = [...posContacts, ...supps];
+                if (typeof allContacts !== 'undefined') allContacts = window.allContacts;
+            } else if (!window.allContacts || !window.allContacts.some(c => c.type === 'customer')) {
+                fetch('/api/contacts?type=customer&compact=1&limit=40').then(r => r.json()).then(data => {
                     if (Array.isArray(data)) {
-                        window.allContacts = data;
-                        if (typeof allContacts !== 'undefined') allContacts = data;
+                        const supps = Array.isArray(window.allContacts) ? window.allContacts.filter(c => c.type === 'supplier') : [];
+                        window.allContacts = [...data, ...supps];
+                        if (typeof allContacts !== 'undefined') allContacts = window.allContacts;
                     }
-                }).catch(e => console.warn('Lỗi tải contacts:', e));
+                }).catch(e => console.warn('Lỗi tải nhanh contacts Spa:', e));
             }
 
             // Đảm bảo có danh sách thợ
@@ -4179,15 +4312,16 @@
             const previewWallet = document.getElementById('svc-preview-wallet');
             if (previewWallet) previewWallet.textContent = '0 đ';
 
-            // Preload danh sách hàng hóa POS nếu chưa có
+            // Preload danh sách hàng hóa từ kho cache chung
             if ((typeof posProducts === 'undefined' || !Array.isArray(posProducts) || posProducts.length === 0) &&
                 (!Array.isArray(allProducts) || allProducts.length === 0)) {
-                fetch('/api/products').then(r => r.json()).then(data => {
-                    allProducts = data;
-                    if (typeof posProducts !== 'undefined' && Array.isArray(posProducts) && posProducts.length === 0) {
-                        posProducts = data;
-                    }
-                }).catch(e => console.error("preload products err:", e));
+                (typeof window.getSharedProducts === 'function' ? window.getSharedProducts() : fetch('/api/products').then(r => r.json()))
+                    .then(data => {
+                        if (Array.isArray(data)) {
+                            allProducts = data;
+                            if (typeof posProducts !== 'undefined') posProducts = data;
+                        }
+                    }).catch(e => console.error("preload products err:", e));
             }
 
             // Reset Cột 3: Lịch sử Spa
@@ -4414,7 +4548,7 @@
                 const weightStr = h.weight_at_service ? `${h.weight_at_service} kg` : (h.pet_weight ? `${h.pet_weight} kg` : '');
                 const priceStr = formatMoneyString(h.price) + ' đ';
                 const dateStr = formatDate(h.ticket_date || h.created_at);
-                const staffStr = [h.staff_cutter, h.staff_worker_1].filter(Boolean).join(', ') || 'Chưa ghi thợ';
+                const staffStr = [h.staff_cutter, spaBathNames(h)].filter(Boolean).join(', ') || 'Chưa ghi thợ';
                 const reqStr = h.customer_request || h.note || '';
 
                 const extraTeethStr = h.teeth_cleaning ? `${formatMoneyString(h.teeth_cleaning)} đ` : '0 đ';
@@ -4467,7 +4601,7 @@
                             </div>
 
                             <div class="text-xs text-slate-600 space-y-0.5">
-                                <div><strong>Thợ:</strong> Cắt: ${h.staff_cutter || '-'} | Tắm: ${h.staff_worker_1 || '-'} | Nhận: ${h.staff_receiver || '-'}</div>
+                                <div><strong>Thợ:</strong> Cắt: ${h.staff_cutter || '-'} | Tắm: ${spaBathNames(h) || '-'} | Nhận: ${h.staff_receiver || '-'}</div>
                                 <div><strong>Giờ nhận/về:</strong> ${h.received_time || '-'} ➔ ${h.checkout_time || '-'}</div>
                                 ${h.customer_request ? `<div class=" text-sky-700">📝 Yêu cầu: ${h.customer_request}</div>` : ''}
                                 ${h.accessories ? `<div class=" text-slate-500">🎒 Phụ kiện: ${h.accessories}</div>` : ''}
@@ -4540,10 +4674,11 @@
                 ? posProducts
                 : (typeof allProducts !== 'undefined' && Array.isArray(allProducts) && allProducts.length > 0 ? allProducts : []);
 
-            if (sourceProducts.length === 0) {
+            if (sourceProducts.length === 0 || window.__sharedProductsDirty) {
                 try {
-                    const res = await fetch('/api/products');
-                    sourceProducts = await res.json();
+                    sourceProducts = typeof window.getSharedProducts === 'function'
+                        ? await window.getSharedProducts()
+                        : await fetch('/api/products').then(r => r.json());
                     allProducts = sourceProducts;
                     if (typeof posProducts !== 'undefined') posProducts = sourceProducts;
                 } catch(e) {
@@ -4821,6 +4956,7 @@
             const previewAddr = document.getElementById('svc-preview-address');
             const previewPoints = document.getElementById('svc-preview-points');
             const previewWallet = document.getElementById('svc-preview-wallet');
+            const previewPets = document.getElementById('svc-preview-pets');
 
             if (!custId) {
                 if (petSel) petSel.innerHTML = '<option value="">-- Chọn khách trước --</option>';
@@ -4828,6 +4964,7 @@
                 if (previewAddr) previewAddr.textContent = '-';
                 if (previewPoints) previewPoints.textContent = '0';
                 if (previewWallet) previewWallet.textContent = '0 đ';
+                if (previewPets) previewPets.textContent = '0 bé';
                 const walletBar = document.getElementById('svc-spa-wallet-bar');
                 if (walletBar) walletBar.classList.add('hidden');
                 const optWallet = document.getElementById('svc-opt-pay-wallet');
@@ -4845,6 +4982,7 @@
                 if (previewPhone) previewPhone.textContent = cust.phone || 'Chưa có';
                 if (previewAddr) previewAddr.textContent = cust.address || 'Chưa có';
                 if (previewPoints) previewPoints.textContent = (cust.points || 0).toLocaleString('vi-VN');
+                if (previewPets) previewPets.textContent = `${cust.pets_count || 0} bé`;
                 const balStr = formatMoneyString(cust.spa_wallet_balance || 0) + ' đ';
                 if (previewWallet) previewWallet.textContent = balStr;
                 const walletBar = document.getElementById('svc-spa-wallet-bar');
@@ -4861,6 +4999,10 @@
             try {
                 const res = await fetch(`/api/contacts/${custId}/pets`);
                 currentSvcPetsList = await res.json();
+                if (previewPets) {
+                    const actualCount = Array.isArray(currentSvcPetsList) ? currentSvcPetsList.length : 0;
+                    previewPets.textContent = `${actualCount} bé`;
+                }
                 if (Array.isArray(currentSvcPetsList) && currentSvcPetsList.length > 0) {
                     petSel.innerHTML = '<option value="">-- Chọn bé cũ của khách --</option>' +
                         currentSvcPetsList.map(p => `<option value="${p.id}">🐾 ${p.name} (${p.breed || p.species || 'Cún'} - ${p.weight ? String(p.weight).replace('.',',') + 'kg' : 'Chưa cân'})</option>`).join('') +
@@ -4882,25 +5024,34 @@
         }
 
         // Dropdown popup tìm khách hàng theo tên + SĐT, khớp linh hoạt, tự phục hồi nạp API nếu cache rỗng
+        let _spaCustSearchSeq = 0;
         async function onSvcCustomerSearchInput(rawQuery) {
             const dropdown = document.getElementById('svc-customer-dropdown');
             if (!dropdown) return;
+            const mySeq = ++_spaCustSearchSeq;
+            const cleanQuery = (rawQuery || '').trim();
 
-            let source = (typeof allContacts !== 'undefined' && Array.isArray(allContacts) && allContacts.length > 0)
-                ? allContacts
-                : (window.allContacts || []);
+            const hasFullPosCache = (typeof posContacts !== 'undefined' && Array.isArray(posContacts) && posContacts.length > 50);
+            let custs = [];
 
-            if (source.length === 0) {
-                dropdown.innerHTML = '<div class="px-3 py-2 text-xs text-slate-400 flex items-center gap-1.5"><span>⏳</span><span>Đang tải danh bạ khách hàng...</span></div>';
+            if (hasFullPosCache) {
+                custs = posContacts;
+            } else {
+                dropdown.innerHTML = '<div class="px-3 py-2 text-xs text-slate-400 flex items-center gap-1.5"><span>⏳</span><span>Đang tìm khách hàng...</span></div>';
                 dropdown.classList.remove('hidden');
                 try {
-                    const r = await fetch('/api/contacts');
+                    const url = `/api/contacts?type=customer&compact=1&limit=30${cleanQuery ? '&search=' + encodeURIComponent(cleanQuery) : ''}`;
+                    const r = await fetch(url);
+                    if (mySeq !== _spaCustSearchSeq) return;
                     if (r.ok) {
                         const data = await r.json();
                         if (Array.isArray(data)) {
-                            window.allContacts = data;
-                            if (typeof allContacts !== 'undefined') allContacts = data;
-                            source = data;
+                            custs = data;
+                            const byId = new Map();
+                            for (const ex of (window.allContacts || [])) byId.set(ex.id, ex);
+                            for (const item of data) byId.set(item.id, item);
+                            window.allContacts = Array.from(byId.values());
+                            if (typeof allContacts !== 'undefined') allContacts = window.allContacts;
                         }
                     }
                 } catch (e) {
@@ -4909,8 +5060,7 @@
                 }
             }
 
-            const custs = source.filter(c => c.type === 'customer' || !c.type);
-            const tokens = (rawQuery || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+            const tokens = cleanQuery.toLowerCase().split(/\s+/).filter(Boolean);
 
             const removeVnAccents = (str) => {
                 return (str || '').toString().toLowerCase()
@@ -4919,14 +5069,14 @@
             };
 
             const matched = [];
-            if (tokens.length === 0) {
+            if (tokens.length === 0 || !hasFullPosCache) {
                 for (const c of custs) {
                     matched.push(c);
-                    if (matched.length >= 20) break;
+                    if (matched.length >= 30) break;
                 }
             } else {
                 const cleanTokens = tokens.map(t => removeVnAccents(t));
-                const qDigits = rawQ.replace(/\D+/g, '');
+                const qDigits = cleanQuery.replace(/\D+/g, '');
                 for (const c of custs) {
                     const phoneTokens = typeof window.buildContactPhoneSearchTokens === 'function'
                         ? window.buildContactPhoneSearchTokens(c.phone)
@@ -4959,8 +5109,13 @@
                             </div>
                             <div class="text-xs text-slate-500 font-mono">${c.phone || 'Chưa có SĐT'}</div>
                         </div>
-                        <div class="text-right text-xs text-sky-700 font-medium">
-                            ${c.pets_count ? `🐾 ${c.pets_count} bé` : ''}
+                        <div class="text-right text-xs text-sky-700 font-medium shrink-0 ml-3">
+                            ${c.pets_count ? `
+                                <span class="bg-sky-50 text-sky-800 border border-sky-200 px-1.5 py-0.5 rounded font-bold inline-flex items-center gap-1">
+                                    🐾 ${c.pets_count} bé
+                                </span>
+                                ${c.pet_names ? `<div class="text-xs text-sky-600 truncate max-w-[150px] text-right mt-0.5 font-normal" title="${escapeSpaHtml(c.pet_names)}">${escapeSpaHtml(c.pet_names)}</div>` : ''}
+                            ` : '<span class="text-slate-400 text-xs italic">Chưa có bé</span>'}
                         </div>
                     </div>
                 `).join('');
@@ -6489,12 +6644,36 @@
                 const serviceType = serviceTypes.join(' + ') || 'Dịch vụ Spa';
 
                 const lineItems = [];
-                const basePrice = Math.max(0, rowTotal - surcharge);
+                let primaryPrice = 0;
+                let dyePrice = 0;
+                if (primaryPkg && Array.isArray(allPetPricingData)) {
+                    const match = allPetPricingData.find(item => 
+                        item.service_name.trim().toLowerCase() === primaryPkg.trim().toLowerCase() &&
+                        (item.min_weight === 0 ? weight >= item.min_weight : weight > item.min_weight) &&
+                        weight <= item.max_weight
+                    ) || allPetPricingData.find(item => 
+                        item.service_name.trim().toLowerCase() === primaryPkg.trim().toLowerCase() &&
+                        weight >= item.min_weight && weight <= item.max_weight
+                    );
+                    if (match) primaryPrice = Number(match.price || 0);
+                }
+                if (dyePkg && Array.isArray(allPetPricingData)) {
+                    const matchDye = allPetPricingData.find(item => 
+                        item.service_name.trim().toLowerCase() === dyePkg.trim().toLowerCase()
+                    );
+                    if (matchDye) dyePrice = Number(matchDye.price || 0);
+                }
+                if (primaryPrice === 0 && dyePrice === 0) {
+                    primaryPrice = Math.max(0, rowTotal - surcharge);
+                } else if (dyePrice > 0 && primaryPrice === 0) {
+                    primaryPrice = Math.max(0, rowTotal - surcharge - dyePrice);
+                }
+
                 if (primaryPkg) {
-                    lineItems.push({ name: primaryPkg, quantity: 1, price: basePrice, original_price: basePrice });
+                    lineItems.push({ name: primaryPkg, quantity: 1, price: primaryPrice, original_price: primaryPrice });
                 }
                 if (dyePkg) {
-                    lineItems.push({ name: dyePkg, quantity: 1, price: 0, original_price: 0 });
+                    lineItems.push({ name: dyePkg, quantity: 1, price: dyePrice, original_price: dyePrice, is_dye: true });
                 }
                 const surchRows = (tr._surch || []).filter(it => (it.name || '').trim() && Number(it.price) > 0);
                 if (surchRows.length > 0) {
@@ -6555,10 +6734,9 @@
                 if (paymentTiming === 'paid' && paymentMethod === 'wallet') {
                     const cust = (allContacts || []).find(c => c.id == custId);
                     if (cust) {
-                        const totalBatch = parseFloat(document.getElementById('batch-grand-total')?.textContent?.replace(/[^\d]/g, '') || 0);
+                        const totalDeducted = (resData.tickets || []).reduce((sum, t) => sum + (Number(t.spa_wallet_deduction) || 0), 0);
                         const bal = cust.spa_wallet_balance || 0;
-                        const deducted = Math.min(bal, totalBatch);
-                        cust.spa_wallet_balance = Math.max(0, bal - deducted);
+                        cust.spa_wallet_balance = Math.max(0, bal - totalDeducted);
                     }
                 }
                 closeCreateServiceTicketModal();
@@ -6772,7 +6950,7 @@
                         <div style="border-bottom: 1px dashed #000; padding-bottom: 6px; margin-bottom: 6px; font-size: 12px;">
                             <div><strong>Bé:</strong> <span style="font-weight: 800;">${ticket.pet_name || 'Bé cưng'}</span> (${ticket.customer_name || 'Khách lẻ'})</div>
                             <div><strong>Thợ cắt:</strong> <span style="font-weight: 800;">${ticket.staff_cutter || '-'}</span></div>
-                            <div><strong>Thợ tắm / làm:</strong> <span style="font-weight: 800;">${ticket.staff_worker_1 || '-'}</span></div>
+                            <div><strong>Thợ tắm / làm:</strong> <span style="font-weight: 800;">${spaBathNames(ticket) || '-'}</span></div>
                         </div>
 
                         <div style="border: 2px solid #000; border-radius: 4px; padding: 8px; text-align: center; margin-bottom: 8px;">
@@ -6973,7 +7151,7 @@
 
                         ${(ticket.staff_cutter || ticket.staff_worker_1) ? `
                             <div style="font-size: 11px; font-weight: 700; margin-bottom: 6px;">
-                                <div>Thợ cắt: <strong>${ticket.staff_cutter || '-'}</strong> | Thợ tắm: <strong>${ticket.staff_worker_1 || '-'}</strong></div>
+                                <div>Thợ cắt: <strong>${ticket.staff_cutter || '-'}</strong> | Thợ tắm: <strong>${spaBathNames(ticket) || '-'}</strong></div>
                             </div>
                         ` : ''}
 
@@ -7381,8 +7559,31 @@
             }).join('');
 
             const titleStr = type === 'invoice' ? 'HÓA ĐƠN THANH TOÁN SPA (TỔNG HỢP)' : 'PHIẾU TIẾP NHẬN DỊCH VỤ (TỔNG HỢP)';
-            const methodStr = firstTicket.payment_method === 'wallet' ? 'Trừ Ví Spa' : (firstTicket.payment_method === 'transfer' ? 'Chuyển khoản (VietQR)' : 'Tiền mặt');
-            const paymentLine = firstTicket.payment_status === 'paid' ? `Đã thanh toán trước (${methodStr})` : 'Thu tiền khi trả bé';
+            const methodStr = firstTicket.payment_method === 'wallet' ? 'Trừ Ví Spa' : (firstTicket.payment_method === 'transfer' ? 'Chuyển khoản (VietQR)' : (firstTicket.payment_method === 'card' ? 'Quẹt thẻ' : 'Tiền mặt'));
+            const totalDeposit = fullTickets.reduce((sum, t) => sum + (Number(t.deposit_amount) || 0), 0);
+            const totalWalletDed = fullTickets.reduce((sum, t) => sum + (Number(t.spa_wallet_deduction) || 0), 0);
+            const allPaid = fullTickets.every(t => t.payment_status === 'paid');
+            const anyPaid = fullTickets.some(t => t.payment_status === 'paid');
+            const payableCash = Math.max(0, grandFinal - totalDeposit - totalWalletDed);
+
+            let paymentDetailStr = '';
+            if (type === 'invoice') {
+                if (allPaid) {
+                    if (totalWalletDed > 0 && payableCash > 0) {
+                        paymentDetailStr = `Đã trừ ví (${formatMoney(totalWalletDed)}) + Đã thu (${formatMoney(payableCash)})`;
+                    } else if (totalWalletDed > 0) {
+                        paymentDetailStr = `Đã trừ ví Spa (${formatMoney(totalWalletDed)})`;
+                    } else {
+                        paymentDetailStr = `Đã thanh toán đủ (${methodStr})`;
+                    }
+                } else if (anyPaid) {
+                    paymentDetailStr = `Đã thanh toán một phần`;
+                } else {
+                    paymentDetailStr = totalDeposit > 0 ? `Đã cọc (${formatMoney(totalDeposit)}) - Thu khi đón` : 'Thu tiền khi trả bé';
+                }
+            } else {
+                paymentDetailStr = firstTicket.payment_status === 'paid' ? `Đã thanh toán trước (${methodStr})` : (totalDeposit > 0 ? `Đã cọc (${formatMoney(totalDeposit)}) - Thu khi đón` : 'Thu tiền khi trả bé');
+            }
 
             return `
                 <div class="thermal-k80-wrapper" style="width: 72mm; max-width: 72mm; margin: 0 auto; box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; font-size: 11.5px; line-height: 1.35; color: #000; padding: 1mm 1mm;">
@@ -7413,13 +7614,29 @@
                             <span>Tổng số lượng bé:</span>
                             <strong style="font-weight: 900;">${totalPets} bé</strong>
                         </div>
+                        <div style="display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 2px;">
+                            <span>Tổng tiền dịch vụ:</span>
+                            <span style="font-family: monospace; font-weight: 800;">${formatMoney(grandFinal)}</span>
+                        </div>
+                        ${totalDeposit > 0 ? `
+                        <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 2px;">
+                            <span>Đã đặt cọc trước:</span>
+                            <span style="font-family: monospace; font-weight: 800;">- ${formatMoney(totalDeposit)}</span>
+                        </div>
+                        ` : ''}
+                        ${totalWalletDed > 0 ? `
+                        <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 2px;">
+                            <span>Đã trừ Ví Spa (dịch vụ):</span>
+                            <span style="font-family: monospace; font-weight: 800;">- ${formatMoney(totalWalletDed)}</span>
+                        </div>
+                        ` : ''}
                         <div style="display: flex; justify-content: space-between; font-size: 13px; font-weight: 900; color: #000; margin-top: 4px; padding-top: 4px; border-top: 1px solid #000;">
-                            <span style="font-size: 13px;">TỔNG CỘNG ĐỢT NÀY:</span>
-                            <span style="font-size: 16px; font-family: monospace; font-weight: 900;">${formatMoney(grandFinal)}</span>
+                            <span style="font-size: 13px;">${allPaid ? (totalWalletDed > 0 && payableCash > 0 ? 'ĐÃ THU TM/CK/THẺ:' : 'ĐÃ THANH TOÁN:') : 'TỔNG CỘNG ĐỢT NÀY:'}</span>
+                            <span style="font-size: 16px; font-family: monospace; font-weight: 900;">${formatMoney(allPaid ? payableCash : grandFinal)}</span>
                         </div>
                         <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 3px;">
                             <span>Trạng thái:</span>
-                            <strong style="font-weight: 800;">${paymentLine}</strong>
+                            <strong style="font-weight: 800; text-align: right; max-width: 170px;">${paymentDetailStr}</strong>
                         </div>
                     </div>
 
@@ -7746,55 +7963,11 @@
                     </div>
                 `;
             } else if (fieldType === 'staff') {
-                const roleCfg = getTicketStaffRoleConfig(ticket);
                 if (iconEl) iconEl.textContent = '👥';
                 if (titleEl) titleEl.textContent = `Phân Công Thợ: ${petTitle}`;
                 if (subtitleEl) subtitleEl.textContent = `Dịch vụ: ${ticket.service_type || 'Chưa chọn'}${ticket.dye_package ? ' • 🎨 ' + ticket.dye_package : ''}`;
-
-                let staffOpts = '<option value="">-- Chưa chọn thợ --</option>';
-                (allSpaStaffList || []).forEach(s => {
-                    const label = (s.staff_code ? s.staff_code + ' - ' : '') + (s.name || '');
-                    staffOpts += `<option value="${escapeSpaHtml(s.name)}">${escapeSpaHtml(label)}</option>`;
-                });
-
-                contentEl.innerHTML = `
-                    ${roleCfg.needsCutter ? `
-                    <div>
-                        <label class="block font-bold text-slate-700 mb-1">✂️ Thợ Cắt Tỉa / Tạo Kiểu:</label>
-                        <select id="quick-edit-val-cutter" class="w-full border p-2 rounded bg-white text-xs font-bold text-sky-700">
-                            ${staffOpts}
-                        </select>
-                    </div>` : ''}
-                    <div>
-                        <label class="block font-bold text-slate-700 mb-1">🛁 Thợ Tắm / Sấy / Vệ Sinh:</label>
-                        <select id="quick-edit-val-worker1" class="w-full border p-2 rounded bg-white text-xs font-bold text-sky-700">
-                            ${staffOpts}
-                        </select>
-                    </div>
-                    ${roleCfg.needsDyer ? `
-                    <div>
-                        <label class="block font-bold text-amber-800 mb-1">🎨 Thợ Nhuộm Lông:</label>
-                        <select id="quick-edit-val-dyer" class="w-full border border-amber-300 p-2 rounded bg-amber-50/40 text-xs font-bold text-amber-900">
-                            ${staffOpts}
-                        </select>
-                    </div>` : ''}
-                    <div>
-                        <label class="block font-bold text-slate-700 mb-1">📥 Thợ Tiếp Nhận / Trả Bé:</label>
-                        <select id="quick-edit-val-receiver" class="w-full border p-2 rounded bg-white text-xs font-bold text-sky-700">
-                            ${staffOpts}
-                        </select>
-                    </div>
-                `;
-
-                // Set selected values
-                const cutterEl = document.getElementById('quick-edit-val-cutter');
-                const worker1El = document.getElementById('quick-edit-val-worker1');
-                const dyerEl = document.getElementById('quick-edit-val-dyer');
-                const receiverEl = document.getElementById('quick-edit-val-receiver');
-                if (cutterEl) cutterEl.value = ticket.staff_cutter || '';
-                if (worker1El) worker1El.value = ticket.staff_worker_1 || '';
-                if (dyerEl) dyerEl.value = ticket.staff_dyer || '';
-                if (receiverEl) receiverEl.value = ticket.staff_receiver || '';
+                contentEl.innerHTML = '<div id="quick-edit-staff-picker" class="space-y-2"></div>';
+                initSpaStaffPicker('quick-edit-staff-picker', ticket);
             }
 
             modal.classList.remove('hidden');
@@ -7912,22 +8085,9 @@
                 ticket.accessories = accVal;
                 ticket.note = noteVal;
             } else if (fieldType === 'staff') {
-                const cutterEl = document.getElementById('quick-edit-val-cutter');
-                const worker1El = document.getElementById('quick-edit-val-worker1');
-                const dyerEl = document.getElementById('quick-edit-val-dyer');
-                const receiverEl = document.getElementById('quick-edit-val-receiver');
-                const cVal = cutterEl ? (cutterEl.value || '') : (ticket.staff_cutter || '');
-                const wVal = worker1El ? (worker1El.value || '') : (ticket.staff_worker_1 || '');
-                const dVal = dyerEl ? (dyerEl.value || '') : (ticket.staff_dyer || '');
-                const rVal = receiverEl ? (receiverEl.value || '') : (ticket.staff_receiver || '');
-                changes.staff_cutter = cVal;
-                changes.staff_worker_1 = wVal;
-                changes.staff_dyer = dVal;
-                changes.staff_receiver = rVal;
-                ticket.staff_cutter = cVal;
-                ticket.staff_worker_1 = wVal;
-                ticket.staff_dyer = dVal;
-                ticket.staff_receiver = rVal;
+                const picked = collectSpaStaffPicker();
+                Object.assign(changes, picked);
+                Object.assign(ticket, picked);
             }
 
             // 1. Optimistic UI update: render ngay và đóng popup

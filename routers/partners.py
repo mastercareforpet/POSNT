@@ -11,7 +11,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from database import get_db, execute_batch
 from logger_config import get_module_logger
 from routers.cashbook import generate_cashbook_code
-from dependencies import require_role, require_permission, require_any_permission, resolve_payment_account
+from dependencies import require_role, require_permission, require_any_permission, resolve_payment_account, get_optional_user
 
 logger = get_module_logger("partners")
 
@@ -27,7 +27,6 @@ class ContactCreate(BaseModel):
     debt: Optional[float] = 0.0
     initial_debt_company: Optional[float] = 0.0
     initial_debt_personal: Optional[float] = 0.0
-    allow_duplicate_name: Optional[bool] = False
 
 class ContactUpdate(BaseModel):
     name: str
@@ -100,10 +99,107 @@ class PetUpdate(BaseModel):
     weight: Optional[float] = None
     note: Optional[str] = None
 
+
+def ensure_contacts_columns(cur, conn=None):
+    """Tự động bù các cột mới (created_by, code, note, initial_debt_...) cho bảng contacts trên mọi instance/DB nếu chưa có."""
+    try:
+        cur.execute("PRAGMA table_info(contacts)")
+        cols = {r["name"] if isinstance(r, dict) or hasattr(r, "keys") else r[1] for r in cur.fetchall()}
+        missing = []
+        if "created_by" not in cols:
+            missing.append("ALTER TABLE contacts ADD COLUMN created_by INTEGER REFERENCES staff(id)")
+        if "code" not in cols:
+            missing.append("ALTER TABLE contacts ADD COLUMN code TEXT")
+        if "note" not in cols:
+            missing.append("ALTER TABLE contacts ADD COLUMN note TEXT DEFAULT ''")
+        if "initial_debt_company" not in cols:
+            missing.append("ALTER TABLE contacts ADD COLUMN initial_debt_company REAL DEFAULT 0")
+        if "initial_debt_personal" not in cols:
+            missing.append("ALTER TABLE contacts ADD COLUMN initial_debt_personal REAL DEFAULT 0")
+        for stmt in missing:
+            try:
+                cur.execute(stmt)
+            except Exception:
+                pass
+        if missing and conn and hasattr(conn, "commit"):
+            try:
+                conn.commit()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 @router.get("")
-def list_contacts(type: Optional[str] = None, search: Optional[str] = None, compact: Optional[int] = 0):
+def list_contacts(
+    type: Optional[str] = None,
+    search: Optional[str] = None,
+    compact: Optional[int] = 0,
+    limit: Optional[int] = None,
+    offset: Optional[int] = 0,
+    paginated: Optional[int] = 0,
+):
     conn = get_db()
     cur = conn.cursor()
+    ensure_contacts_columns(cur, conn)
+    if paginated and type == "customer":
+        # Phân trang phía Server cho Tab Khách Hàng: chỉ đọc đúng trang hiện tại (VD: 20 dòng) + đếm pets của riêng 20 KH đó
+        cur.execute("SELECT COUNT(*) as cnt, COALESCE(SUM(debt), 0) as total_debt FROM contacts WHERE type = 'customer'")
+        kpi_row = cur.fetchone()
+        total_customers = int(kpi_row["cnt"] or 0) if kpi_row else 0
+        total_cust_debt = float(kpi_row["total_debt"] or 0.0) if kpi_row else 0.0
+
+        where_sql = "WHERE c.type = 'customer'"
+        params = []
+        if search and search.strip():
+            raw_q = search.strip()
+            s = f"%{raw_q}%"
+            digits = re.sub(r"\D+", "", raw_q)
+            if len(digits) >= 3:
+                sd = f"%{digits}%"
+                where_sql += " AND (c.name LIKE ? OR c.phone LIKE ? OR REPLACE(REPLACE(REPLACE(c.phone, ' ', ''), '.', ''), '-', '') LIKE ? OR c.code LIKE ? OR c.address LIKE ?)"
+                params.extend([s, s, sd, s, s])
+            else:
+                where_sql += " AND (c.name LIKE ? OR c.phone LIKE ? OR c.code LIKE ? OR c.address LIKE ?)"
+                params.extend([s, s, s, s])
+
+        if params:
+            cur.execute(f"SELECT COUNT(*) as cnt FROM contacts c {where_sql}", tuple(params))
+            filtered_total = int((cur.fetchone() or {"cnt": 0})["cnt"] or 0)
+        else:
+            filtered_total = total_customers
+
+        page_limit = max(1, min(int(limit or 20), 200))
+        page_offset = max(0, int(offset or 0))
+        page_sql = f"""
+            SELECT c.*, cs.name as segment_name, cs.discount_percent as segment_discount, cs.price_list_id,
+                   pl.name as price_list_name,
+                   st.name as creator_name
+            FROM contacts c
+            LEFT JOIN staff st ON st.id = c.created_by
+            LEFT JOIN customer_segments cs ON cs.id = c.segment_id
+            LEFT JOIN price_lists pl ON pl.id = cs.price_list_id
+            {where_sql}
+            ORDER BY c.id DESC
+            LIMIT ? OFFSET ?
+        """
+        cur.execute(page_sql, tuple(params) + (page_limit, page_offset))
+        rows = [dict(r) for r in cur.fetchall()]
+        if rows:
+            cids = [int(r["id"]) for r in rows]
+            ph = ",".join("?" for _ in cids)
+            cur.execute(f"SELECT customer_id, COUNT(*) as pets_count FROM pets WHERE customer_id IN ({ph}) GROUP BY customer_id", tuple(cids))
+            pet_map = {int(pr["customer_id"]): int(pr["pets_count"] or 0) for pr in cur.fetchall()}
+            for r in rows:
+                r["pets_count"] = pet_map.get(int(r["id"]), 0)
+        conn.close()
+        return {
+            "items": rows,
+            "total": filtered_total,
+            "customer_count": total_customers,
+            "customer_debt": total_cust_debt,
+        }
+
     if compact and type == "customer":
         # Chế độ gọn nhẹ cho ô tìm kiếm POS: chỉ lấy các cột cần cho tìm kiếm & tính giá (không quét bảng pets 6.112 dòng hay tính nợ NCC)
         query = """
@@ -123,13 +219,91 @@ def list_contacts(type: Optional[str] = None, search: Optional[str] = None, comp
             WHERE c.type = 'customer'
         """
         params = []
-        if search:
-            query += " AND (c.name LIKE ? OR c.phone LIKE ?)"
-            s = f"%{search}%"
-            params.extend([s, s])
+        if search and search.strip():
+            raw_q = search.strip()
+            s = f"%{raw_q}%"
+            digits = re.sub(r"\D+", "", raw_q)
+            if len(digits) >= 3:
+                sd = f"%{digits}%"
+                query += " AND (c.name LIKE ? OR c.phone LIKE ? OR c.code LIKE ? OR REPLACE(REPLACE(REPLACE(c.phone, ' ', ''), '.', ''), '-', '') LIKE ?)"
+                params.extend([s, s, s, sd])
+            else:
+                query += " AND (c.name LIKE ? OR c.phone LIKE ? OR c.code LIKE ?)"
+                params.extend([s, s, s])
         query += " ORDER BY c.id DESC"
+        if limit and int(limit) > 0:
+            query += " LIMIT ?"
+            params.append(int(limit))
         cur.execute(query, tuple(params))
         rows = [dict(r) for r in cur.fetchall()]
+        if rows:
+            cids = [int(r["id"]) for r in rows]
+            ph = ",".join("?" for _ in cids)
+            cur.execute(f"""
+                SELECT customer_id, COUNT(*) as pets_count, GROUP_CONCAT(name, ', ') as pet_names
+                FROM pets
+                WHERE customer_id IN ({ph})
+                GROUP BY customer_id
+            """, tuple(cids))
+            pet_map = {}
+            for pr in cur.fetchall():
+                pet_map[int(pr["customer_id"])] = {
+                    "count": int(pr["pets_count"] or 0),
+                    "names": str(pr["pet_names"] or "").strip()
+                }
+            for r in rows:
+                p_info = pet_map.get(int(r["id"]), {"count": 0, "names": ""})
+                r["pets_count"] = p_info["count"]
+                r["pet_names"] = p_info["names"]
+        conn.close()
+        return rows
+
+    if type == "supplier":
+        # Đường dẫn siêu tốc cho Nhà Cung Cấp: bỏ quét bảng pets (>6.100 dòng) và gộp 4 subquery công nợ thành 2 CTE GROUP BY
+        supp_query = """
+            WITH po_debt AS (
+                SELECT supplier_id,
+                       SUM(CASE WHEN vat_rate > 0 OR vat_amount > 0 THEN debt_amount ELSE 0 END) AS po_comp,
+                       SUM(CASE WHEN (vat_rate = 0 OR vat_rate IS NULL) AND (vat_amount = 0 OR vat_amount IS NULL) THEN debt_amount ELSE 0 END) AS po_pers
+                FROM purchases
+                WHERE debt_amount > 0 AND status != 'cancelled'
+                GROUP BY supplier_id
+            ),
+            oem_debt AS (
+                SELECT partner_id,
+                       SUM(CASE WHEN vat_percent > 0 OR fund_source = 'COMPANY' THEN remaining_payment ELSE 0 END) AS oem_comp,
+                       SUM(CASE WHEN (vat_percent = 0 OR vat_percent IS NULL) AND (fund_source != 'COMPANY' OR fund_source IS NULL) THEN remaining_payment ELSE 0 END) AS oem_pers
+                FROM oem_orders
+                WHERE remaining_payment > 0 AND status != 'CANCELLED'
+                GROUP BY partner_id
+            )
+            SELECT c.*, st.name AS creator_name, 0 AS pets_count,
+                   (COALESCE(c.initial_debt_company, 0) + COALESCE(pd.po_comp, 0) + COALESCE(od.oem_comp, 0)) AS calc_debt_company,
+                   (COALESCE(c.initial_debt_personal, 0) + COALESCE(pd.po_pers, 0) + COALESCE(od.oem_pers, 0)) AS calc_debt_personal
+            FROM contacts c
+            LEFT JOIN staff st ON st.id = c.created_by
+            LEFT JOIN po_debt pd ON pd.supplier_id = c.id
+            LEFT JOIN oem_debt od ON od.partner_id = c.id
+            WHERE c.type = 'supplier'
+        """
+        supp_params = []
+        if search:
+            supp_query += " AND (c.name LIKE ? OR c.phone LIKE ?)"
+            s = f"%{search}%"
+            supp_params.extend([s, s])
+        supp_query += " ORDER BY c.id DESC"
+        if limit and int(limit) > 0:
+            supp_query += " LIMIT ?"
+            supp_params.append(int(limit))
+        cur.execute(supp_query, tuple(supp_params))
+        rows = []
+        for r in cur.fetchall():
+            d = dict(r)
+            d["debt_company"] = d.get("calc_debt_company", 0.0)
+            d["debt_personal"] = d.get("calc_debt_personal", 0.0)
+            d["total_debt"] = round(d["debt_company"] + d["debt_personal"], 2)
+            d["debt"] = d["total_debt"]
+            rows.append(d)
         conn.close()
         return rows
 
@@ -182,6 +356,9 @@ def list_contacts(type: Optional[str] = None, search: Optional[str] = None, comp
         s = f"%{search}%"
         params.extend([s, s])
     query += " ORDER BY c.id DESC"
+    if limit and int(limit) > 0:
+        query += " LIMIT ?"
+        params.append(int(limit))
     cur.execute(query, tuple(params))
     rows = []
     for r in cur.fetchall():
@@ -342,7 +519,7 @@ def download_contacts_template(type: str = "customer"):
     )
 
 @router.post("/import-excel")
-async def import_contacts_excel(file: UploadFile = File(...), type: str = "customer"):
+async def import_contacts_excel(file: UploadFile = File(...), type: str = "customer", user: Optional[dict] = Depends(get_optional_user)):
     content = await file.read()
     if not content:
         raise HTTPException(status_code=400, detail="File tải lên rỗng!")
@@ -624,6 +801,7 @@ async def import_contacts_excel(file: UploadFile = File(...), type: str = "custo
 def get_contact(contact_id: int):
     conn = get_db()
     cur = conn.cursor()
+    ensure_contacts_columns(cur, conn)
     cur.execute("""
         SELECT c.*, cs.name as segment_name, cs.discount_percent as segment_discount, cs.price_list_id,
                pl.name as price_list_name,
@@ -718,6 +896,7 @@ def get_contact(contact_id: int):
 def create_contact(req: ContactCreate, user=Depends(require_any_permission("partners.manage", "pos.sell"))):
     conn = get_db()
     cur = conn.cursor()
+    ensure_contacts_columns(cur, conn)
 
     norm_name = re.sub(r"\s+", " ", (req.name or "").strip())
     if not norm_name:
@@ -747,26 +926,7 @@ def create_contact(req: ContactCreate, user=Depends(require_any_permission("part
                         detail=f"Số điện thoại '{t}' đã được đăng ký cho {dup['name']} (Mã: {c_code}) do {c_creator} tạo ngày {c_date}."
                     )
 
-    # 2. Cảnh báo trùng tên (chống tạo khách cũ bằng SĐT mới để trục lợi hoa hồng)
-    if not req.allow_duplicate_name and norm_name:
-        cur.execute("""
-            SELECT c.id, c.code, c.name, c.phone, c.created_at, c.created_by, s.name as creator_name
-            FROM contacts c
-            LEFT JOIN staff s ON s.id = c.created_by
-            WHERE c.type = ? AND LOWER(TRIM(c.name)) = LOWER(?)
-            LIMIT 1
-        """, (req.type, norm_name))
-        dup_name = cur.fetchone()
-        if dup_name:
-            c_code = dup_name["code"] or f"KH{dup_name['id']:04d}"
-            c_creator = dup_name["creator_name"] or "Hệ thống"
-            c_date = (dup_name["created_at"] or "")[:10]
-            c_phone = dup_name["phone"] or "chưa có SĐT"
-            conn.close()
-            raise HTTPException(
-                status_code=409,
-                detail=f"Trùng tên: Đã có khách hàng '{dup_name['name']}' (Mã: {c_code}, SĐT: {c_phone}) do {c_creator} tạo ngày {c_date}. Bạn có chắc chắn muốn tạo thêm khách hàng trùng tên này?"
-            )
+    # Trùng tên được phép (nhiều khách "Anh Tâm" khác nhau); chỉ SĐT là khóa định danh.
 
     c_debt = float(req.initial_debt_company or 0.0)
     p_debt = float(req.initial_debt_personal or 0.0)
@@ -2332,6 +2492,15 @@ def create_pet_services_batch(batch_req: PetServiceBatchCreate):
                 rem_m = batch_remainder_method if (t.payment_method == "wallet" and this_cash > 0) else None
                 cur.execute("UPDATE pet_service_tickets SET account_id = ?, remainder_method = ? WHERE id = ?",
                             (account_id if this_cash > 0 else None, rem_m, t_id))
+                if this_cash > 0:
+                    cb_code = generate_cashbook_code(cur, "PT-SPA")
+                    pay_note = f"Thu tiền phiếu Spa {t_code} (Đợt {batch_code})"
+                    if t.payment_method == "wallet" and this_wallet_ded > 0:
+                        pay_note += f" [Trừ ví: {this_wallet_ded:,.0f} đ, Thu ngoài: {this_cash:,.0f} đ]"
+                    cur.execute("""
+                        INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, note, account_id, shift_id)
+                        VALUES (?, 'in', 'Thu tiền dịch vụ Spa', ?, ?, 'pet_service', ?, ?, ?, ?)
+                    """, (cb_code, this_cash, batch_req.customer_id, t_id, pay_note, account_id, shift_id))
 
             created_tickets.append({
                 "id": t_id,
@@ -2379,14 +2548,6 @@ def create_pet_services_batch(batch_req: PetServiceBatchCreate):
                 INSERT INTO spa_wallet_transactions (contact_id, type, amount, balance_before, balance_after, note)
                 VALUES (?, 'spend', ?, ?, ?, ?)
             """, (batch_req.customer_id, wallet_deduction_total, init_wallet, new_wallet, f"Trừ ví dịch vụ Spa cho đợt tiếp nhận {batch_code} ({len(batch_req.tickets)} bé)"))
-
-        if cash_collected_batch > 0:
-            cb_code = generate_cashbook_code(cur, "PT-SPA")
-            first_id = created_tickets[0]["id"] if created_tickets else None
-            cur.execute("""
-            INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, note, account_id, shift_id)
-            VALUES (?, 'in', 'Thu tiền dịch vụ Spa', ?, ?, 'pet_service', ?, ?, ?, ?)
-            """, (cb_code, cash_collected_batch, batch_req.customer_id, first_id, f"Thu tiền ngoài đợt tiếp nhận Spa {batch_code} (Trừ ví: {wallet_deduction_total:,.0f} đ, Thu ngoài: {cash_collected_batch:,.0f} đ)", account_id, shift_id))
 
         conn.commit()
         return {"status": "ok", "batch_code": batch_code, "tickets": created_tickets, "count": len(created_tickets)}

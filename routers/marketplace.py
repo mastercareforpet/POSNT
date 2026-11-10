@@ -1,10 +1,14 @@
 from fastapi import APIRouter, HTTPException, Query, Depends, UploadFile, File, Form
+from fastapi.responses import Response
 from typing import Optional, List, Dict, Any
 import asyncio
 import datetime
+import io
 import json
 import re
 import httpx
+import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment
 from database import get_db
 from schemas import (
     MarketplaceAccountCreate, MarketplaceAccountUpdate,
@@ -13,8 +17,8 @@ from schemas import (
     MarketplaceOrderJsonImportRequest, MarketplaceAutoCookieRequest,
     MarketplaceOrderBulkDeleteRequest, PancakeTestRequest, PancakeSyncRequest,
     PancakeCommissionRules, PancakeSellerUpdate,
-    KocInspectSheetRequest, KocCommissionRulesIn, KocSourceSaveRequest,
-    KocManualVideoAddRequest, KocVideoUpdateRequest
+    KocInspectSheetRequest, KocInspectColumnsRequest, KocCommissionRulesIn, KocSourceSaveRequest,
+    KocManualVideoAddRequest, KocVideoUpdateRequest, KocBulkKpiRequest
 )
 from services import pancake as pancake_svc
 from services import koc_service as koc_svc
@@ -1602,11 +1606,29 @@ async def chat_marketplace_ai(req: MarketplaceAIChatRequest):
 @router.post("/koc/inspect-sheet")
 def inspect_koc_sheet(req: KocInspectSheetRequest, user=Depends(get_optional_user)):
     try:
-        sheet_id, xlsx_bytes = koc_svc.download_sheet_xlsx_bytes(req.sheet_url)
+        try:
+            sheet_id, xlsx_bytes = koc_svc.download_sheet_xlsx_bytes(req.sheet_url, use_cache=True)
+        except TypeError:
+            sheet_id, xlsx_bytes = koc_svc.download_sheet_xlsx_bytes(req.sheet_url)
         tabs = koc_svc.inspect_workbook_tabs(xlsx_bytes)
         return {"status": "ok", "sheet_id": sheet_id, "tabs": tabs}
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Không đọc được Google Sheet: {e}")
+
+
+@router.post("/koc/inspect-columns")
+def inspect_koc_sheet_columns(req: KocInspectColumnsRequest, user=Depends(get_optional_user)):
+    if not (req.tab_name or "").strip():
+        raise HTTPException(status_code=400, detail="Vui lòng chọn Tab cần đọc cột")
+    try:
+        try:
+            _, xlsx_bytes = koc_svc.download_sheet_xlsx_bytes(req.sheet_url, use_cache=True)
+        except TypeError:
+            _, xlsx_bytes = koc_svc.download_sheet_xlsx_bytes(req.sheet_url)
+        info = koc_svc.inspect_sheet_tab_columns(xlsx_bytes, req.tab_name)
+        return {"status": "ok", **info}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Không đọc được danh sách cột của Tab: {e}")
 
 
 @router.get("/koc/sources")
@@ -1614,8 +1636,10 @@ def list_koc_sources(month: Optional[str] = None, user=Depends(get_optional_user
     conn = get_db()
     try:
         cur = conn.cursor()
-        koc_svc.ensure_koc_schema(cur)
-        return koc_svc.list_sources_summary(cur, month=month)
+        koc_svc.ensure_koc_schema_once(cur)
+        res = koc_svc.list_sources_summary(cur, month=month)
+        conn.commit()
+        return res
     finally:
         conn.close()
 
@@ -1633,39 +1657,100 @@ def save_koc_source(req: KocSourceSaveRequest, user=Depends(get_optional_user)):
         raise HTTPException(status_code=400, detail="Tên nguồn / chiến dịch bắt buộc")
 
     rules_json = json.dumps(req.rules.model_dump()) if req.rules else None
+    col_map_json: Optional[str] = None
+    if req.column_mapping is not None:
+        cleaned_cm = {
+            k: (v or "").strip().upper()
+            for k, v in req.column_mapping.model_dump().items()
+            if (v or "").strip()
+        }
+        col_map_json = json.dumps(cleaned_cm) if cleaned_cm else ""
+
+    koc_tab = (req.koc_tab_name or "").strip()
+    vid_tab = (req.video_tab_name or "").strip()
+    month_val = req.month.strip()
+
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         if req.staff_id:
             cur.execute("SELECT 1 FROM staff WHERE id = ?", (req.staff_id,))
             if not cur.fetchone():
                 raise HTTPException(status_code=404, detail="Không tìm thấy nhân viên")
 
-        if req.id:
+        target_id = req.id
+        merged_from_dup = False
+        if not target_id:
+            # Chống đẻ dòng chiến dịch trùng khi cùng (sheet_id, month) & trùng Tab hoặc trùng Tên chiến dịch
+            in_tab_key = (koc_tab or vid_tab).strip().lower()
             cur.execute("""
-                UPDATE koc_sources
-                SET name = ?, sheet_url = ?, sheet_id = ?, month = ?, staff_id = ?,
-                    koc_tab_name = ?, video_tab_name = ?, rules_json = ?
-                WHERE id = ?
-            """, (
-                name, req.sheet_url.strip(), sheet_id, req.month.strip(), req.staff_id,
-                (req.koc_tab_name or "").strip(), (req.video_tab_name or "").strip(),
-                rules_json, req.id
-            ))
-            src_id = req.id
+                SELECT ks.id, ks.name, ks.koc_tab_name, ks.video_tab_name, ks.rules_json, ks.staff_id,
+                       (SELECT COUNT(*) FROM koc_videos kv WHERE kv.source_id = ks.id) AS vid_cnt,
+                       (SELECT COUNT(*) FROM koc_videos kv WHERE kv.source_id = ks.id AND COALESCE(kv.manual_kpi, 0) != 0) AS man_cnt
+                FROM koc_sources ks
+                WHERE ks.is_active = 1 AND ks.sheet_id = ? AND ks.month = ?
+            """, (sheet_id, month_val))
+            candidates = []
+            for r in cur.fetchall():
+                ex_tabs = {
+                    (r["koc_tab_name"] or "").strip().lower(),
+                    (r["video_tab_name"] or "").strip().lower(),
+                } - {""}
+                same_tab = bool(in_tab_key and in_tab_key in ex_tabs)
+                same_name_empty_tab = (r["name"] or "").strip().lower() == name.lower() and (not in_tab_key or not ex_tabs or same_tab)
+                if same_tab or same_name_empty_tab:
+                    candidates.append(dict(r))
+            if candidates:
+                # Ưu tiên giữ dòng đã có dữ liệu video / đã chấm KPI tay
+                candidates.sort(key=lambda x: (x["man_cnt"], x["vid_cnt"], -x["id"]), reverse=True)
+                best = candidates[0]
+                target_id = best["id"]
+                merged_from_dup = True
+                if rules_json is None and best.get("rules_json"):
+                    rules_json = best["rules_json"]
+                if not req.staff_id and best.get("staff_id"):
+                    req.staff_id = best["staff_id"]
+                # Tự động dọn các dòng bị trùng rỗng (0 video) của cùng chiến dịch này
+                for extra in candidates[1:]:
+                    if extra["vid_cnt"] == 0 and extra["man_cnt"] == 0:
+                        cur.execute("DELETE FROM koc_profiles WHERE source_id = ?", (extra["id"],))
+                        cur.execute("DELETE FROM koc_sources WHERE id = ?", (extra["id"],))
+
+        if target_id:
+            if col_map_json is not None:
+                cur.execute("""
+                    UPDATE koc_sources
+                    SET name = ?, sheet_url = ?, sheet_id = ?, month = ?, staff_id = ?,
+                        koc_tab_name = ?, video_tab_name = ?, column_mapping_json = ?, rules_json = ?
+                    WHERE id = ?
+                """, (
+                    name, req.sheet_url.strip(), sheet_id, month_val, req.staff_id,
+                    koc_tab, vid_tab, col_map_json, rules_json, target_id
+                ))
+            else:
+                cur.execute("""
+                    UPDATE koc_sources
+                    SET name = ?, sheet_url = ?, sheet_id = ?, month = ?, staff_id = ?,
+                        koc_tab_name = ?, video_tab_name = ?, rules_json = ?
+                    WHERE id = ?
+                """, (
+                    name, req.sheet_url.strip(), sheet_id, month_val, req.staff_id,
+                    koc_tab, vid_tab, rules_json, target_id
+                ))
+            src_id = target_id
         else:
             cur.execute("""
-                INSERT INTO koc_sources (name, sheet_url, sheet_id, month, staff_id, koc_tab_name, video_tab_name, rules_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO koc_sources (name, sheet_url, sheet_id, month, staff_id, koc_tab_name, video_tab_name, column_mapping_json, rules_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                name, req.sheet_url.strip(), sheet_id, req.month.strip(), req.staff_id,
-                (req.koc_tab_name or "").strip(), (req.video_tab_name or "").strip(),
-                rules_json
+                name, req.sheet_url.strip(), sheet_id, month_val, req.staff_id,
+                koc_tab, vid_tab, col_map_json or "", rules_json
             ))
             src_id = cur.lastrowid
         conn.commit()
-        return {"status": "ok", "id": src_id, "message": f"Đã lưu nguồn KOC [{name}]"}
+        msg = f"Đã cập nhật vào chiến dịch [{name}] hiện có (chống trùng dòng)" if merged_from_dup else f"Đã lưu nguồn KOC [{name}]"
+        return {"status": "ok", "id": src_id, "merged_existing": merged_from_dup, "message": msg}
     finally:
         conn.close()
 
@@ -1675,7 +1760,7 @@ def delete_koc_source(source_id: int, user=Depends(get_optional_user)):
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         cur.execute("DELETE FROM koc_videos WHERE source_id = ?", (source_id,))
         cur.execute("DELETE FROM koc_profiles WHERE source_id = ?", (source_id,))
         cur.execute("DELETE FROM koc_sources WHERE id = ?", (source_id,))
@@ -1690,7 +1775,7 @@ def update_default_koc_rules(req: KocCommissionRulesIn, user=Depends(get_optiona
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         data = req.model_dump()
         cur.execute("INSERT INTO settings (key, value) VALUES ('koc_commission_rules', ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (json.dumps(data),))
@@ -1705,7 +1790,7 @@ def sync_koc_source(source_id: int, user=Depends(get_optional_user)):
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         cur.execute("SELECT * FROM koc_sources WHERE id = ?", (source_id,))
         src = cur.fetchone()
         if not src:
@@ -1713,10 +1798,16 @@ def sync_koc_source(source_id: int, user=Depends(get_optional_user)):
         _, xlsx_bytes = koc_svc.download_sheet_xlsx_bytes(src["sheet_url"])
         res = koc_svc.sync_source_from_xlsx_bytes(cur, source_id, xlsx_bytes)
         conn.commit()
+        col_txt = f" cột {res['video_col']}" if res.get("video_col") else ""
+        dup_txt = (
+            f" (từ {res['raw_links_found']} link{col_txt}, gộp {res['dup_links_in_sheet']} link dán trùng)"
+            if res.get("dup_links_in_sheet", 0) > 0
+            else (f" (đọc{col_txt})" if col_txt else "")
+        )
         return {
             "status": "ok",
             **res,
-            "message": f"Đã đồng bộ {res['profiles_synced']} KOC & {res['videos_synced']} link video từ Google Sheet",
+            "message": f"Đã đồng bộ {res['profiles_synced']} KOC & {res['videos_synced']} video duy nhất{dup_txt}",
         }
     except HTTPException:
         raise
@@ -1731,14 +1822,22 @@ def list_koc_profiles(source_id: Optional[int] = None, month: Optional[str] = No
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         sql = """
+            WITH vid_agg AS (
+                SELECT source_id, LOWER(koc_username) AS uname_low,
+                       COUNT(*) AS actual_videos,
+                       COALESCE(SUM(views), 0) AS total_views
+                FROM koc_videos
+                GROUP BY source_id, LOWER(koc_username)
+            )
             SELECT kp.*, ks.name AS source_name, ks.month, s.name AS staff_name,
-                   (SELECT COUNT(*) FROM koc_videos kv WHERE kv.source_id = kp.source_id AND LOWER(kv.koc_username) = LOWER(kp.koc_username)) AS actual_videos,
-                   (SELECT COALESCE(SUM(kv.views), 0) FROM koc_videos kv WHERE kv.source_id = kp.source_id AND LOWER(kv.koc_username) = LOWER(kp.koc_username)) AS total_views
+                   COALESCE(va.actual_videos, 0) AS actual_videos,
+                   COALESCE(va.total_views, 0) AS total_views
             FROM koc_profiles kp
             JOIN koc_sources ks ON ks.id = kp.source_id
             LEFT JOIN staff s ON s.id = ks.staff_id
+            LEFT JOIN vid_agg va ON va.source_id = kp.source_id AND va.uname_low = LOWER(kp.koc_username)
             WHERE ks.is_active = 1
         """
         params = []
@@ -1769,43 +1868,10 @@ def list_koc_videos(
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
-        default_rules = koc_svc.load_default_rules(cur)
-        min_v = int(default_rules.get("min_views") or 200)
-        if source_id:
-            cur.execute("SELECT * FROM koc_sources WHERE id = ?", (source_id,))
-            srow = cur.fetchone()
-            if srow:
-                min_v = int(koc_svc.source_rules(cur, srow, default_rules).get("min_views") or 200)
-
-        sql = """
-            SELECT kv.*, ks.name AS source_name, ks.month, s.name AS staff_name
-            FROM koc_videos kv
-            JOIN koc_sources ks ON ks.id = kv.source_id
-            LEFT JOIN staff s ON s.id = ks.staff_id
-            WHERE ks.is_active = 1
-        """
-        params = []
-        if source_id:
-            sql += " AND kv.source_id = ?"
-            params.append(source_id)
-        if month:
-            sql += " AND ks.month = ?"
-            params.append(month)
-        if kpi_filter == "qualified":
-            sql += " AND kv.views >= ?"
-            params.append(min_v)
-        elif kpi_filter == "under":
-            sql += " AND kv.views < ?"
-            params.append(min_v)
-        if q and q.strip():
-            kw = f"%{q.strip()}%"
-            sql += " AND (kv.koc_username LIKE ? OR kv.video_url LIKE ? OR kv.product_note LIKE ? OR kv.title LIKE ?)"
-            params.extend([kw, kw, kw, kw])
-        sql += " ORDER BY kv.views DESC, kv.id ASC"
-        cur.execute(sql, tuple(params))
-        rows = [dict(r) for r in cur.fetchall()]
-        return {"videos": rows, "min_views": min_v}
+        koc_svc.ensure_koc_schema_once(cur)
+        res = koc_svc.list_enriched_videos(cur, source_id=source_id, month=month, kpi_filter=kpi_filter or "all", q=q)
+        conn.commit()
+        return res
     finally:
         conn.close()
 
@@ -1815,7 +1881,7 @@ def add_manual_koc_videos(req: KocManualVideoAddRequest, user=Depends(get_option
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         cur.execute("SELECT id FROM koc_sources WHERE id = ?", (req.source_id,))
         if not cur.fetchone():
             raise HTTPException(status_code=404, detail="Không tìm thấy nguồn/chiến dịch KOC")
@@ -1825,15 +1891,20 @@ def add_manual_koc_videos(req: KocManualVideoAddRequest, user=Depends(get_option
         now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         added = 0
         for u in urls:
+            if not koc_svc.is_tiktok_video_url(u):
+                continue
             vkey = koc_svc.extract_video_key(u)
             author = (req.koc_username or "").strip().lstrip("@/") or koc_svc.extract_username(u)
+            pub_dt = koc_svc.extract_tiktok_publish_time(u)
             cur.execute("""
-                INSERT INTO koc_videos (source_id, video_key, video_url, koc_username, views, product_note, status, updated_at)
-                VALUES (?, ?, ?, ?, 0, ?, 'Chưa quét view', ?)
+                INSERT INTO koc_videos (source_id, video_key, video_url, koc_username, views, product_note, status, published_at, updated_at, is_manual_added)
+                VALUES (?, ?, ?, ?, 0, ?, 'Chưa quét view', ?, ?, 1)
                 ON CONFLICT(source_id, video_key) DO UPDATE SET
                     video_url = excluded.video_url,
+                    is_manual_added = 1,
+                    published_at = CASE WHEN excluded.published_at != '' THEN excluded.published_at ELSE koc_videos.published_at END,
                     product_note = CASE WHEN excluded.product_note != '' THEN excluded.product_note ELSE koc_videos.product_note END
-            """, (req.source_id, vkey, u, author, (req.product_note or "").strip(), now_str))
+            """, (req.source_id, vkey, u, author, (req.product_note or "").strip(), pub_dt, now_str))
             if author:
                 cur.execute("""
                     INSERT INTO koc_profiles (source_id, koc_username, channel_url, product_sample, approval_status, videos_returned, updated_at)
@@ -1847,18 +1918,76 @@ def add_manual_koc_videos(req: KocManualVideoAddRequest, user=Depends(get_option
         conn.close()
 
 
+@router.post("/koc/videos/bulk-kpi")
+def bulk_update_koc_video_kpi(req: KocBulkKpiRequest, user=Depends(get_optional_user)):
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        koc_svc.ensure_koc_schema_once(cur)
+        if (req.mode or "").strip().lower() == "top1_zero_koc":
+            data = koc_svc.list_enriched_videos(cur, source_id=req.source_id, month=req.month, kpi_filter="all")
+            best_by_koc = {}
+            for v in data.get("videos") or []:
+                if (v.get("koc_auto_qual") or 0) + (v.get("koc_manual_qual") or 0) > 0:
+                    continue
+                if v.get("kpi_state") != "under_kpi":
+                    continue
+                uname = (v.get("koc_username") or "").strip().lstrip("@/").lower()
+                if not uname:
+                    continue
+                key = (int(v["source_id"]), uname)
+                cand_score = (int(v.get("views") or 0), str(v.get("published_at") or ""), -int(v["id"]))
+                prev = best_by_koc.get(key)
+                if prev is None or cand_score > prev[0]:
+                    best_by_koc[key] = (cand_score, int(v["id"]))
+            target_ids = [vid for _, vid in best_by_koc.values()]
+            if target_ids:
+                ph = ",".join("?" for _ in target_ids)
+                cur.execute(f"UPDATE koc_videos SET manual_kpi = 1 WHERE id IN ({ph})", tuple(target_ids))
+                conn.commit()
+            return {
+                "status": "ok",
+                "updated": len(target_ids),
+                "video_ids": target_ids,
+                "manual_kpi": 1,
+                "message": (
+                    f"Đã tự động chọn duyệt 1 video view cao nhất cho {len(target_ids)} kênh KOC đang 0 bài đạt!"
+                    if target_ids else "Không còn kênh KOC nào đang 0 bài đạt cần gợi ý."
+                ),
+            }
+
+        ids = [int(x) for x in (req.video_ids or []) if x]
+        if not ids:
+            raise HTTPException(status_code=400, detail="Chưa chọn video nào")
+        ph = ",".join("?" for _ in ids)
+        cur.execute(f"UPDATE koc_videos SET manual_kpi = ? WHERE id IN ({ph})", (req.manual_kpi, *ids))
+        conn.commit()
+        return {
+            "status": "ok",
+            "updated": len(ids),
+            "video_ids": ids,
+            "manual_kpi": req.manual_kpi,
+        }
+    finally:
+        conn.close()
+
+
 @router.put("/koc/videos/{video_id}")
 def update_koc_video(video_id: int, req: KocVideoUpdateRequest, user=Depends(get_optional_user)):
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         cur.execute("""
             UPDATE koc_videos
-            SET views = ?, status = COALESCE(?, status), product_note = COALESCE(?, product_note), updated_at = ?
+            SET views = COALESCE(?, views),
+                status = COALESCE(?, status),
+                product_note = COALESCE(?, product_note),
+                manual_kpi = COALESCE(?, manual_kpi),
+                updated_at = CASE WHEN ? IS NOT NULL THEN ? ELSE updated_at END
             WHERE id = ?
-        """, (req.views, req.status, req.product_note, now_str, video_id))
+        """, (req.views, req.status, req.product_note, req.manual_kpi, req.views, now_str, video_id))
         conn.commit()
         return {"status": "ok"}
     finally:
@@ -1896,7 +2025,7 @@ async def refresh_koc_source_views(
     conn = get_db()
     cur = conn.cursor()
     try:
-        koc_svc.ensure_koc_schema(cur)
+        koc_svc.ensure_koc_schema_once(cur)
         cur.execute("SELECT * FROM koc_sources WHERE id = ?", (source_id,))
         src_row = cur.fetchone()
         rules = koc_svc.source_rules(cur, dict(src_row) if src_row else None)
@@ -1981,4 +2110,238 @@ async def refresh_koc_source_views(
         "has_more": remaining > 0,
         "message": f"Đã quét {len(targets)} video TikTok (cập nhật thành công {updated_count} video)",
     }
+
+
+@router.get("/koc/export-excel")
+def export_koc_commission_excel(
+    month: Optional[str] = None,
+    source_id: Optional[int] = None,
+    kpi_filter: Optional[str] = "all",
+    q: Optional[str] = None,
+    user=Depends(get_optional_user),
+):
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        koc_svc.ensure_koc_schema_once(cur)
+        src_summary = koc_svc.list_sources_summary(cur, month=month or None)
+        sources = src_summary["sources"]
+        if source_id:
+            sources = [s for s in sources if int(s["id"]) == int(source_id)]
+        vid_data = koc_svc.list_enriched_videos(
+            cur,
+            source_id=source_id,
+            month=month or None,
+            kpi_filter=kpi_filter or "all",
+            q=q or None,
+        )
+        videos = vid_data["videos"]
+
+        prof_sql = """
+            SELECT kp.*, ks.name AS source_name, ks.month
+            FROM koc_profiles kp
+            JOIN koc_sources ks ON ks.id = kp.source_id
+            WHERE ks.is_active = 1
+        """
+        prof_params: list = []
+        if source_id:
+            prof_sql += " AND kp.source_id = ?"
+            prof_params.append(source_id)
+        if month:
+            prof_sql += " AND ks.month = ?"
+            prof_params.append(month)
+        prof_sql += " ORDER BY ks.month DESC, kp.id ASC"
+        cur.execute(prof_sql, tuple(prof_params))
+        profiles = [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+    wb = openpyxl.Workbook()
+    hdr_fill = PatternFill("solid", fgColor="0284C7")
+    hdr_font = Font(bold=True, color="FFFFFF")
+    tot_fill = PatternFill("solid", fgColor="E0F2FE")
+    tot_font = Font(bold=True, color="0F172A")
+    title_font = Font(bold=True, size=13, color="0F172A")
+
+    # ── SHEET 1: TỔNG HỢP HOA HỒNG CHIẾN DỊCH ──
+    ws1 = wb.active
+    ws1.title = "Tổng Hợp Chiến Dịch"
+    period_lbl = f"Tháng {month}" if month else "Tất cả các tháng"
+    ws1.append([f"BẢNG TÍNH HOA HỒNG VIDEO KOC / KOL — {period_lbl.upper()}"])
+    ws1["A1"].font = title_font
+    ws1.append([])
+
+    h1 = [
+        "STT", "Chiến Dịch / Nguồn", "Tháng", "Tab & Cột Lấy Link",
+        "Mã NV", "Nhân Viên Phụ Trách", "Số KOC", "Link Thô Trên Sheet",
+        "Tổng Video Duy Nhất", "Đạt View (≥Sàn)", "Duyệt Tay (+KPI)",
+        "Tổng Đạt & Duyệt", "Dưới View", "Loại (Trùng/Tháng Cũ)",
+        "Trừ KPI", "Bù/Trừ Tay (+/-)", "Video Tính Thưởng", "Đơn Giá (đ)", "Thành Tiền Hoa Hồng (đ)",
+    ]
+    ws1.append(h1)
+    for col_idx in range(1, len(h1) + 1):
+        c = ws1.cell(3, col_idx)
+        c.fill = hdr_fill
+        c.font = hdr_font
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    sum_koc = sum_raw = sum_vids = sum_auto = sum_man = sum_qual = sum_under = sum_excl = sum_pay = sum_comm = 0
+    for idx, s in enumerate(sources, start=1):
+        st = s.get("stats") or {}
+        rls = s.get("rules") or {}
+        sm = s.get("sync_meta") or {}
+        tab_lbl = (s.get("koc_tab_name") or s.get("video_tab_name") or "").strip()
+        vcol = sm.get("video_col") or (s.get("column_mapping") or {}).get("video_col") or ""
+        tab_col_txt = f"{tab_lbl}" + (f" (Cột {vcol})" if vcol else "")
+        raw_cnt = int(sm.get("raw_links") or st.get("total_videos") or 0)
+        tot_v = int(st.get("total_videos") or 0)
+        auto_v = int(st.get("auto_qualified_videos") or 0)
+        man_v = int(st.get("manual_approved_videos") or 0)
+        qual_v = int(st.get("qualified_videos") or 0)
+        under_v = int(st.get("under_kpi_videos") or 0)
+        excl_v = int(st.get("excluded_videos") or 0)
+        ded_v = int(rls.get("kpi_deduct_videos") or 0)
+        adj_v = int(rls.get("manual_adjust_videos") or 0)
+        pay_v = int(st.get("payable_videos") or 0)
+        rate = round(float(rls.get("rate_per_video") or 10000))
+        comm = round(float(st.get("commission") or 0))
+        koc_c = int(s.get("koc_count") or st.get("unique_kocs") or 0)
+
+        sum_koc += koc_c
+        sum_raw += raw_cnt
+        sum_vids += tot_v
+        sum_auto += auto_v
+        sum_man += man_v
+        sum_qual += qual_v
+        sum_under += under_v
+        sum_excl += excl_v
+        sum_pay += pay_v
+        sum_comm += comm
+
+        ws1.append([
+            idx, s.get("name") or "", s.get("month") or "", tab_col_txt,
+            s.get("staff_code") or "", s.get("staff_name") or "Chưa gán",
+            koc_c, raw_cnt, tot_v, auto_v, man_v, qual_v, under_v, excl_v,
+            ded_v, adj_v, pay_v, rate, comm,
+        ])
+        r_i = ws1.max_row
+        ws1.cell(r_i, 18).number_format = "#,##0"
+        ws1.cell(r_i, 19).number_format = "#,##0"
+
+    ws1.append([
+        "", "TỔNG CỘNG", "", "", "", "",
+        sum_koc, sum_raw, sum_vids, sum_auto, sum_man, sum_qual, sum_under, sum_excl,
+        "", "", sum_pay, "", sum_comm,
+    ])
+    tr1 = ws1.max_row
+    for col_idx in range(1, len(h1) + 1):
+        c = ws1.cell(tr1, col_idx)
+        c.fill = tot_fill
+        c.font = tot_font
+    ws1.cell(tr1, 19).number_format = "#,##0"
+    widths1 = [6, 22, 11, 24, 10, 24, 10, 14, 14, 13, 13, 14, 11, 14, 10, 12, 14, 13, 18]
+    for i_w, w_val in enumerate(widths1, start=1):
+        ws1.column_dimensions[openpyxl.utils.get_column_letter(i_w)].width = w_val
+
+    # ── SHEET 2: CHI TIẾT LINK VIDEO & KẾT QUẢ KPI ──
+    ws2 = wb.create_sheet(title="Chi Tiết Link Video")
+    h2 = [
+        "STT", "Chiến Dịch", "Tháng", "Kênh KOC", "Link Video TikTok",
+        "Sản Phẩm Mẫu", "Tiêu Đề Video", "Ngày Đăng", "Kỳ Hợp Lệ",
+        "Lượt Xem", "Mức View Sàn", "Kết Quả KPI", "Duyệt Tay", "Tính Thưởng (1/0)",
+        "Tiến Độ Kênh", "Trạng Thái Quét", "Cập Nhật Lúc",
+    ]
+    ws2.append(h2)
+    for col_idx in range(1, len(h2) + 1):
+        c = ws2.cell(1, col_idx)
+        c.fill = hdr_fill
+        c.font = hdr_font
+
+    state_labels = {
+        "auto_qualified": "Đạt tự động",
+        "manual_approved": "Duyệt tay (+KPI)",
+        "under_kpi": "Chưa đạt (< sàn)",
+        "excluded_dup": "Loại (Trùng kỳ trước)",
+        "excluded_old": "Loại (Tháng cũ)",
+        "manual_excluded": "Đã loại tay",
+        "error": "Lỗi / Riêng tư",
+    }
+    by_koc_agg: Dict[tuple, dict] = {}
+    for idx, v in enumerate(videos, start=1):
+        uname = "@" + str(v.get("koc_username") or "").lstrip("@/") if v.get("koc_username") else ""
+        st = v.get("kpi_state") or "under_kpi"
+        pub_note = (
+            f"Trùng {v.get('dup_month') or 'kỳ trước'}" if v.get("is_dup_prev")
+            else (f"Cũ {v.get('pub_month') or ''}" if v.get("is_old_month")
+                  else (f"Du di {v.get('pub_month') or ''}" if v.get("is_grace_prev") else "Đúng kỳ"))
+        )
+        mk = int(v.get("manual_kpi") or 0)
+        mk_lbl = "Duyệt (+1)" if mk == 1 else ("Loại (-1)" if mk == -1 else "")
+        prog_lbl = f"{v.get('koc_auto_qual', 0)} đạt + {v.get('koc_manual_qual', 0)} duyệt / {v.get('koc_total_videos', 1)}"
+        ws2.append([
+            idx, v.get("source_name") or "", v.get("month") or "", uname,
+            v.get("video_url") or "", v.get("product_note") or "", v.get("title") or "",
+            v.get("published_at") or "", pub_note, int(v.get("views") or 0),
+            int(v.get("min_views") or 200), state_labels.get(st, st), mk_lbl,
+            1 if v.get("is_kpi_counted") else 0, prog_lbl,
+            v.get("status") or "", v.get("updated_at") or "",
+        ])
+        ws2.cell(ws2.max_row, 10).number_format = "#,##0"
+
+        agg_k = (int(v.get("source_id") or 0), str(v.get("koc_username") or "").lstrip("@/").lower())
+        rec = by_koc_agg.setdefault(agg_k, {"vids": 0, "auto": 0, "manual": 0, "excl": 0, "views": 0})
+        rec["vids"] += 1
+        rec["views"] += max(0, int(v.get("views") or 0))
+        if st == "auto_qualified":
+            rec["auto"] += 1
+        elif st == "manual_approved":
+            rec["manual"] += 1
+        elif st in ("excluded_dup", "excluded_old", "manual_excluded"):
+            rec["excl"] += 1
+
+    widths2 = [6, 18, 10, 20, 44, 22, 28, 17, 15, 12, 12, 18, 12, 14, 18, 14, 18]
+    for i_w, w_val in enumerate(widths2, start=1):
+        ws2.column_dimensions[openpyxl.utils.get_column_letter(i_w)].width = w_val
+
+    # ── SHEET 3: TỔNG HỢP THEO KÊNH @KOC ──
+    ws3 = wb.create_sheet(title="Tổng Hợp Theo KOC")
+    h3 = [
+        "STT", "Chiến Dịch", "Tháng", "Kênh KOC", "Link Kênh", "Follow", "GMV",
+        "Sản Phẩm Gửi Mẫu", "Chi Phí Cast (đ)", "Video Đã Trả", "Video Đạt View",
+        "Video Duyệt Tay", "Video Bị Loại", "Tổng Lượt Xem", "Liên Hệ / Ghi Chú",
+    ]
+    ws3.append(h3)
+    for col_idx in range(1, len(h3) + 1):
+        c = ws3.cell(1, col_idx)
+        c.fill = hdr_fill
+        c.font = hdr_font
+
+    for idx, p in enumerate(profiles, start=1):
+        ukey = (int(p.get("source_id") or 0), str(p.get("koc_username") or "").lstrip("@/").lower())
+        ag = by_koc_agg.get(ukey, {"vids": int(p.get("videos_returned") or 0), "auto": 0, "manual": 0, "excl": 0, "views": 0})
+        uname = "@" + str(p.get("koc_username") or "").lstrip("@/")
+        ws3.append([
+            idx, p.get("source_name") or "", p.get("month") or "", uname,
+            p.get("channel_url") or "", p.get("followers") or "", p.get("gmv_text") or "",
+            p.get("product_sample") or "", round(float(p.get("cast_fee") or 0)),
+            ag["vids"], ag["auto"], ag["manual"], ag["excl"], ag["views"],
+            " ".join(filter(None, [p.get("contact_info"), p.get("note")])).strip(),
+        ])
+        r3 = ws3.max_row
+        ws3.cell(r3, 9).number_format = "#,##0"
+        ws3.cell(r3, 14).number_format = "#,##0"
+
+    widths3 = [6, 18, 10, 22, 34, 12, 12, 22, 14, 13, 13, 13, 13, 15, 26]
+    for i_w, w_val in enumerate(widths3, start=1):
+        ws3.column_dimensions[openpyxl.utils.get_column_letter(i_w)].width = w_val
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    tag = (month or "TatCa").replace("-", "_")
+    fname = f"HoaHong_KOC_{tag}.xlsx"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 

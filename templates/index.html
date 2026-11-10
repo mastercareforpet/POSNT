@@ -99,12 +99,22 @@
         }
 
         /* Đồng bộ CSS Grid bảng giỏ hàng POS */
+        .vat-col {
+            display: none !important;
+        }
+        .pos-vat-enabled .vat-col {
+            display: block !important;
+        }
         @media (min-width: 768px) {
             .cart-grid-header,
             .cart-row-responsive {
                 display: grid !important;
                 grid-template-columns: 34px 34px 44px 85px minmax(130px, 1fr) 48px 100px 175px 120px !important;
                 gap: 8px !important;
+            }
+            .cart-grid-header.pos-vat-enabled,
+            .pos-vat-enabled .cart-row-responsive {
+                grid-template-columns: 34px 34px 44px 80px minmax(115px, 1fr) 46px 96px 145px 92px 115px !important;
             }
         }
         @media (max-width: 767px) {
@@ -1517,7 +1527,7 @@
         <section class="flex-1 flex flex-col p-2.5 pr-1.5 overflow-hidden">
             
             <!-- Table Header -->
-            <div class="cart-grid-header px-4 py-2 grid gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider shrink-0 select-none">
+            <div id="pos-cart-grid-header" class="cart-grid-header px-4 py-2 grid gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider shrink-0 select-none">
                 <div class="text-center">Xóa</div>
                 <div class="text-center">STT</div>
                 <div class="text-center">Ảnh</div>
@@ -1526,6 +1536,7 @@
                 <div class="text-center">ĐVT</div>
                 <div class="text-center">SL</div>
                 <div class="text-right">Đơn giá</div>
+                <div class="text-right text-emerald-700 vat-col">Thuế VAT</div>
                 <div class="text-right">Thành tiền</div>
             </div>
 
@@ -1656,10 +1667,13 @@
                         </div>
                     </div>
 
-                    <!-- Tiền thuế VAT -->
-                    <div id="pos-vat-row" class="flex justify-between items-center text-slate-500 text-xs pt-1">
-                        <span>Tiền thuế VAT:</span>
-                        <span id="pos-vat-display" class="font-medium text-slate-700">0 đ</span>
+                    <!-- Checkbox Tính thuế VAT (bật sẽ hiện cột Thuế VAT trên giỏ hàng) -->
+                    <div id="pos-vat-row" class="flex justify-between items-center text-slate-600 text-xs pt-1 select-none">
+                        <label class="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+                            <input type="checkbox" id="chk-pos-enable-vat" onchange="togglePosVatMode(this.checked)" class="rounded text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5 cursor-pointer">
+                            <span>Tính thuế VAT:</span>
+                        </label>
+                        <span id="pos-vat-display" class="font-bold text-slate-500">0 đ</span>
                     </div>
 
                     <!-- Khách cần trả (Highlight) -->
@@ -1808,13 +1822,17 @@
                                 </select>
                             </div>
 
-                            <!-- Khách hàng -->
-                            <div>
+                            <!-- Khách hàng (Combobox tìm kiếm nhanh chống treo 13.000 khách) -->
+                            <div class="relative" id="order-filter-cust-wrap">
                                 <label class="block text-xs font-bold text-slate-500 mb-1">Khách Hàng:</label>
-                                <select id="filter-order-customer" class="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs font-semibold text-slate-700">
-                                    <option value="">-- Tất cả khách hàng --</option>
-                                    <!-- Dynamic customer options -->
-                                </select>
+                                <input type="hidden" id="filter-order-customer" value="">
+                                <div class="relative">
+                                    <input type="text" id="filter-order-customer-search" placeholder="-- Tất cả khách hàng --" autocomplete="off"
+                                           onfocus="openOrderCustomerFilterDropdown()" oninput="onOrderCustomerFilterInput(this.value)"
+                                           class="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 pr-6 text-xs font-semibold text-slate-700 focus:bg-white focus:outline-none focus:border-sky-400">
+                                    <button type="button" id="btn-clear-order-cust-filter" onclick="selectOrderCustomerFilter('', '')" class="hidden absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600 font-bold text-xs px-1" title="Xóa chọn khách">&times;</button>
+                                </div>
+                                <div id="filter-order-customer-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-56 overflow-y-auto z-40 divide-y divide-slate-100"></div>
                             </div>
 
                             <!-- Hình thức thanh toán -->
@@ -2488,6 +2506,9 @@
                             <button type="button" onclick="openKocRulesModal(null)" class="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-lg text-xs font-bold transition cursor-pointer">
                                 <span><i class="ph ph-gear"></i> Công Thức Hoa Hồng</span>
                             </button>
+                            <button type="button" id="btn-koc-export-excel" onclick="exportKocCommissionExcel()" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-300 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5" title="Xuất file Excel (.xlsx) 3 Sheet: Tổng hợp chiến dịch, Chi tiết link video & Theo KOC">
+                                <i class="ph ph-file-xls"></i> <span>Xuất Excel Hoa Hồng</span>
+                            </button>
                         </div>
                     </div>
 
@@ -2522,7 +2543,7 @@
                             <div id="kpi-koc-total-views" class="text-xs text-slate-500 font-semibold mt-0.5">0 lượt xem</div>
                         </div>
                         <div class="bg-white p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/30 shadow-xs">
-                            <div class="text-xs font-bold text-emerald-700 uppercase">Đạt KPI (<span id="kpi-koc-min-view-label">≥200</span> view)</div>
+                            <div class="text-xs font-bold text-emerald-700 uppercase">Đạt &amp; Duyệt KPI (<span id="kpi-koc-min-view-label">≥200</span> view)</div>
                             <div id="kpi-koc-qualified-videos" class="text-xl font-bold text-emerald-600 mt-1">0</div>
                             <div id="kpi-koc-payable-videos" class="text-xs text-emerald-700 font-semibold mt-0.5">Tính thưởng: 0 video</div>
                         </div>
@@ -2545,7 +2566,12 @@
                                 <div class="font-bold text-slate-800 text-xs"><i class="ph ph-chart-bar"></i> Bảng Tính Hoa Hồng Video KOC Theo Nguồn Sheet &amp; Nhân Viên Phụ Trách</div>
                                 <div class="text-xs text-slate-500 mt-0.5" id="koc-default-rules-text">—</div>
                             </div>
-                            <button type="button" onclick="openAddKocVideoModal()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition cursor-pointer">+ Dán Thêm Link Video Lẻ</button>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" onclick="exportKocCommissionExcel()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-2xs transition cursor-pointer flex items-center gap-1.5">
+                                    <i class="ph ph-file-xls"></i> Xuất Excel (.xlsx)
+                                </button>
+                                <button type="button" onclick="openAddKocVideoModal()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition cursor-pointer">+ Dán Thêm Link Video Lẻ</button>
+                            </div>
                         </div>
                         <div class="overflow-x-auto border rounded-lg">
                             <table class="w-full text-left border-collapse text-xs">
@@ -2556,9 +2582,9 @@
                                         <th class="p-2.5">NV Phụ Trách (HRM)</th>
                                         <th class="p-2.5 text-center">Số KOC</th>
                                         <th class="p-2.5 text-center">Tổng Video</th>
-                                        <th class="p-2.5 text-center text-emerald-700">Video Đạt View</th>
+                                        <th class="p-2.5 text-center text-emerald-700">Video Đạt &amp; Duyệt</th>
                                         <th class="p-2.5 text-center text-amber-700">Dưới View</th>
-                                        <th class="p-2.5 text-center">Trừ KPI</th>
+                                        <th class="p-2.5 text-center">Trừ / Bù KPI</th>
                                         <th class="p-2.5 text-center text-sky-700">Video Tính Thưởng</th>
                                         <th class="p-2.5 text-right">Đơn Giá</th>
                                         <th class="p-2.5 text-right text-sky-700">Thành Tiền Hoa Hồng</th>
@@ -2586,34 +2612,67 @@
                             <div class="flex flex-wrap items-center gap-2">
                                 <select id="koc-video-kpi-filter" onchange="loadKocDetails()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white focus:outline-none">
                                     <option value="all">Tất cả video</option>
-                                    <option value="qualified">Đạt KPI (≥ view sàn)</option>
+                                    <option value="qualified">Đạt &amp; Duyệt tính KPI</option>
                                     <option value="under">Chưa đạt (&lt; view sàn)</option>
+                                    <option value="under_zero_koc">Chưa đạt — Kênh đang 0 bài KPI</option>
+                                    <option value="manual">Đã duyệt tay (+KPI)</option>
+                                    <option value="excluded">Bị loại (Trùng kỳ trước / Tháng cũ)</option>
+                                </select>
+                                <select id="koc-video-sort" onchange="onChangeKocSort(this.value)" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white focus:outline-none" title="Sắp xếp nhanh danh sách video (0 giây)">
+                                    <option value="views_desc">Sắp xếp: View Cao → Thấp</option>
+                                    <option value="views_asc">Sắp xếp: View Thấp → Cao</option>
+                                    <option value="koc_zero_first">Gom theo @KOC (Kênh 0 bài đạt trước)</option>
+                                    <option value="koc_az">Gom theo @KOC (A → Z)</option>
+                                    <option value="pub_desc">Ngày đăng: Mới → Cũ</option>
+                                    <option value="pub_asc">Ngày đăng: Cũ → Mới</option>
+                                    <option value="kpi_state">Kết quả KPI (Duyệt tay lên đầu)</option>
                                 </select>
                                 <div class="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2.5 py-1">
                                     <span class="text-slate-400"><i class="ph ph-magnifying-glass"></i></span>
-                                    <input type="text" id="koc-search-input" oninput="debounceKocSearch()" placeholder="Tìm @koc, link, sản phẩm..." class="text-xs font-medium text-slate-700 w-48 focus:outline-none">
+                                    <input type="text" id="koc-search-input" oninput="debounceKocSearch()" placeholder="Tìm @koc, link, sản phẩm..." class="text-xs font-medium text-slate-700 w-44 focus:outline-none">
                                 </div>
+                            </div>
+                        </div>
+
+                        <!-- Thanh thao tác chấm KPI thủ công nhanh & Duyệt hàng loạt -->
+                        <div id="koc-manual-tools-bar" class="px-3 py-2 border-b border-slate-200 bg-sky-50/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" onclick="autoApproveTop1ZeroKoc()" class="px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-sky-600 text-sky-700 hover:text-white border border-sky-300 shadow-2xs cursor-pointer transition">
+                                    <i class="ph ph-magic-wand"></i> Gợi ý: Tự chọn 1 bài cao nhất / KOC đang 0 bài
+                                </button>
+                                <span class="text-slate-500 hidden sm:inline">Mẹo: giữ <b>Shift + Click</b> ô tích để chọn nhanh 1 dãy dòng, hoặc bấm thẳng cột tiêu đề để sắp xếp.</span>
+                            </div>
+                            <div id="koc-bulk-actions-group" class="hidden flex flex-wrap items-center gap-1.5">
+                                <span class="font-bold text-sky-800 px-2 py-0.5 rounded bg-sky-100">Đã chọn <span id="koc-selected-count">0</span> video</span>
+                                <button type="button" onclick="bulkUpdateSelectedKocKpi(1)" class="px-2.5 py-1 rounded-lg font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer transition">+ Duyệt KPI</button>
+                                <button type="button" onclick="bulkUpdateSelectedKocKpi(0)" class="px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 cursor-pointer transition">Bỏ duyệt</button>
+                                <button type="button" onclick="bulkUpdateSelectedKocKpi(-1)" class="px-2.5 py-1 rounded-lg font-bold bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 cursor-pointer transition">Loại trừ</button>
+                                <button type="button" onclick="clearKocSelectedVideos()" class="px-2 py-1 text-slate-500 hover:text-slate-800 font-semibold cursor-pointer">Bỏ chọn</button>
                             </div>
                         </div>
 
                         <!-- Bảng 1: Danh sách Link Video -->
                         <div id="koc-pane-videos" class="overflow-x-auto max-h-[560px]">
                             <table class="w-full text-left border-collapse text-xs">
-                                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-xs sticky top-0">
+                                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-xs sticky top-0 z-10 select-none">
                                     <tr>
+                                        <th class="p-2.5 w-9 text-center">
+                                            <input type="checkbox" id="koc-select-all-videos" onchange="toggleSelectAllKocVideos(this.checked)" class="w-3.5 h-3.5 rounded cursor-pointer" title="Chọn tất cả video đang hiển thị">
+                                        </th>
                                         <th class="p-2.5 w-10 text-center">#</th>
-                                        <th class="p-2.5">KOC / Tác Giả</th>
-                                        <th class="p-2.5">Link Video TikTok</th>
-                                        <th class="p-2.5">Sản Phẩm / Tiêu Đề</th>
-                                        <th class="p-2.5 text-right">Lượt Xem</th>
-                                        <th class="p-2.5 text-center">Kết Quả KPI</th>
-                                        <th class="p-2.5 text-center">Trạng Thái</th>
-                                        <th class="p-2.5">Cập Nhật Lúc</th>
-                                        <th class="p-2.5 text-center w-16">Xóa</th>
+                                        <th class="p-2.5 whitespace-nowrap cursor-pointer hover:text-sky-700" onclick="toggleKocHeaderSort('koc')" title="Bấm để sắp xếp gom theo kênh KOC">KOC &amp; Tiến Độ Kênh <span id="koc-sort-ind-koc" class="text-slate-400">↕</span></th>
+                                        <th class="p-2.5 whitespace-nowrap">Link Video TikTok</th>
+                                        <th class="p-2.5 whitespace-nowrap cursor-pointer hover:text-sky-700" onclick="toggleKocHeaderSort('product')" title="Bấm để sắp xếp theo sản phẩm">Sản Phẩm / Tiêu Đề <span id="koc-sort-ind-product" class="text-slate-400">↕</span></th>
+                                        <th class="p-2.5 whitespace-nowrap cursor-pointer hover:text-sky-700" onclick="toggleKocHeaderSort('pub')" title="Bấm để sắp xếp theo Ngày đăng">Ngày Đăng <span id="koc-sort-ind-pub" class="text-slate-400">↕</span></th>
+                                        <th class="p-2.5 text-right whitespace-nowrap cursor-pointer hover:text-sky-700" onclick="toggleKocHeaderSort('views')" title="Bấm để đảo chiều sắp xếp Lượt xem">Lượt Xem <span id="koc-sort-ind-views" class="text-sky-600">↓</span></th>
+                                        <th class="p-2.5 text-center whitespace-nowrap cursor-pointer hover:text-sky-700" onclick="toggleKocHeaderSort('kpi')" title="Bấm để sắp xếp theo Kết quả KPI">Kết Quả KPI <span id="koc-sort-ind-kpi" class="text-slate-400">↕</span></th>
+                                        <th class="p-2.5 text-center whitespace-nowrap">Duyệt Tay</th>
+                                        <th class="p-2.5 text-center whitespace-nowrap">Trạng Thái</th>
+                                        <th class="p-2.5 text-center w-12">Xóa</th>
                                     </tr>
                                 </thead>
                                 <tbody id="koc-videos-tbody" class="divide-y divide-slate-100">
-                                    <tr><td colspan="9" class="p-6 text-center text-slate-400">Chưa có dữ liệu video.</td></tr>
+                                    <tr><td colspan="11" class="p-6 text-center text-slate-400">Chưa có dữ liệu video.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -2621,16 +2680,16 @@
                         <!-- Bảng 2: Danh sách KOC / KOL -->
                         <div id="koc-pane-profiles" class="hidden overflow-x-auto max-h-[560px]">
                             <table class="w-full text-left border-collapse text-xs">
-                                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-xs sticky top-0">
+                                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-xs sticky top-0 z-10 select-none">
                                     <tr>
                                         <th class="p-2.5 w-10 text-center">#</th>
-                                        <th class="p-2.5">ID KOC / Kênh</th>
+                                        <th class="p-2.5 cursor-pointer hover:text-sky-700" onclick="toggleKocProfileSort('koc')">ID KOC / Kênh <span id="koc-psort-koc" class="text-slate-400">↕</span></th>
                                         <th class="p-2.5">Follow &amp; GMV</th>
                                         <th class="p-2.5">Sản Phẩm Gửi Mẫu</th>
                                         <th class="p-2.5 text-center">Duyệt</th>
-                                        <th class="p-2.5 text-right">Chi Phí Cast</th>
-                                        <th class="p-2.5 text-center">Video Đã Trả</th>
-                                        <th class="p-2.5 text-right">Tổng View</th>
+                                        <th class="p-2.5 text-right cursor-pointer hover:text-sky-700" onclick="toggleKocProfileSort('cast')">Chi Phí Cast <span id="koc-psort-cast" class="text-slate-400">↕</span></th>
+                                        <th class="p-2.5 text-center cursor-pointer hover:text-sky-700" onclick="toggleKocProfileSort('videos')">Video Đã Trả <span id="koc-psort-videos" class="text-slate-400">↕</span></th>
+                                        <th class="p-2.5 text-right cursor-pointer hover:text-sky-700" onclick="toggleKocProfileSort('views')">Tổng View <span id="koc-psort-views" class="text-sky-600">↓</span></th>
                                         <th class="p-2.5">Liên Hệ / Ghi Chú</th>
                                     </tr>
                                 </thead>
@@ -4130,7 +4189,12 @@
                                 </select>
                             </div>
 
-                            <!-- 4. Gán thợ chi tiết -->
+                            <!-- 4. Thu Tiền & Trả Bé hàng loạt -->
+                            <button onclick="openSpaBulkCheckoutFromToolbar()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow flex items-center gap-1.5 transition-all cursor-pointer" title="Thu tiền và trả các bé đã chọn">
+                                <span><i class="ph ph-wallet"></i></span> <span>Thu Tiền &amp; Trả Bé</span>
+                            </button>
+
+                            <!-- 5. Gán thợ chi tiết -->
                             <button onclick="openSpaBulkAssignStaffModal()" class="bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow flex items-center gap-1.5 transition-all" title="Gán chi tiết Thợ cắt, Thợ tắm và Thợ tiếp nhận">
                                 <span><i class="ph ph-users"></i></span> <span>Gán Chi Tiết</span>
                             </button>
@@ -7498,6 +7562,9 @@
                                     <input type="checkbox" id="hrm-comm-only-custom" onchange="renderCommTable()"> Chỉ NV mức riêng
                                 </label>
                                 <span id="hrm-comm-count" class="ml-auto text-slate-500"></span>
+                                <button type="button" id="btn-hrm-comm-export-excel" onclick="exportHrmCommissionsExcel()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-2xs transition cursor-pointer flex items-center gap-1.5" title="Xuất bảng tổng hợp Hoa Hồng & Tip ra file Excel (.xlsx)">
+                                    <i class="ph ph-file-xls"></i> Xuất Excel
+                                </button>
                             </div>
                             <table class="w-full text-left border-collapse text-xs">
                                 <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 text-xs">
@@ -8198,7 +8265,7 @@
                                     <input type="text" id="purchase-supplier-search" 
                                            placeholder="Click để chọn hoặc gõ tìm NCC..." 
                                            class="border p-2 pr-8 rounded w-full text-xs font-medium bg-white shadow-sm outline-none focus:border-sky-500 cursor-pointer"
-                                           onclick="filterSupplierSearch(this.value)"
+                                           onclick="if(document.getElementById('supplier-search-results')?.classList.contains('hidden')) filterSupplierSearch(this.value)"
                                            oninput="filterSupplierSearch(this.value)"
                                            onfocus="filterSupplierSearch(this.value)"
                                            autocomplete="off">
@@ -9041,6 +9108,10 @@
                                     <span><i class="ph ph-credit-card"></i> Đã trừ Ví Spa:</span>
                                     <span id="view-order-wallet-deduct" class="font-bold font-mono">-0 đ</span>
                                 </div>
+                                <div class="hidden flex justify-between items-center text-emerald-700 font-medium" id="view-order-vat-row">
+                                    <span>Thuế GTGT (VAT):</span>
+                                    <span id="view-order-vat" class="font-bold font-mono">+0 đ</span>
+                                </div>
                                 <div class="flex justify-between items-center font-bold text-slate-800 border-t border-slate-200/60 pt-1.5">
                                     <span>Phải thanh toán:</span>
                                     <span id="view-order-final" class="font-mono text-sm text-slate-900 font-bold">0 đ</span>
@@ -9612,9 +9683,15 @@
                             </div>
                         </label>
                     </div>
-                    <div id="modal-prod-unit-group">
-                        <label class="block font-bold mb-1">Đơn vị tính:</label>
-                        <input id="modal-prod-unit" type="text" class="border p-2 rounded w-full" placeholder="cái, hộp, gói, lon...">
+                    <div id="modal-prod-unit-group" class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block font-bold mb-1">Đơn vị tính:</label>
+                            <input id="modal-prod-unit" type="text" class="border p-2 rounded w-full" placeholder="cái, hộp, gói, lon...">
+                        </div>
+                        <div>
+                            <label class="block font-bold mb-1">Thuế VAT mặc định (%):</label>
+                            <input id="modal-prod-vat-rate" type="number" min="0" max="100" step="any" class="border p-2 rounded w-full font-mono font-bold text-emerald-700 text-right" placeholder="0" value="0">
+                        </div>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
                         <div class="col-cost" id="modal-prod-cost-group">
@@ -12689,7 +12766,8 @@
                 <div>Người tạo: <span id="detail-contact-creator" class="font-bold text-sky-700"></span></div>
                 <div>Ngày tạo: <span id="detail-contact-created-at" class="font-mono text-slate-600"></span></div>
                 <div id="detail-contact-points-wrap">Điểm tích lũy: <span id="detail-contact-points" class="font-bold text-amber-600">0</span></div>
-                <div id="detail-contact-spa-wallet-wrap">Số dư Ví Spa: <span id="detail-contact-spa-wallet" class="font-bold text-emerald-600">0 đ</span></div>
+                <div id="detail-contact-spa-wallet-wrap">Số dư Ví Spa: <span id="detail-contact-spa-wallet" class="font-bold text-emerald-600">0 đ</span>
+                    <button type="button" id="btn-adjust-spa-wallet" onclick="adjustSpaWallet()" class="hidden ml-1 px-1.5 py-0.5 rounded text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200" title="Owner/Admin chỉnh số dư ví Spa">Chỉnh</button></div>
             </div>
             <div class="flex-1 overflow-y-auto space-y-3">
                 <!-- Lịch sử ví Spa cho khách hàng -->
@@ -12843,6 +12921,8 @@
                             <span><i class="ph ph-house"></i> Địa chỉ: <span id="svc-preview-address" class="text-slate-700">-</span></span>
                             <span class="text-slate-300">|</span>
                             <span><i class="ph ph-star"></i> Điểm: <strong id="svc-preview-points" class="text-amber-600">0</strong></span>
+                            <span class="text-slate-300">|</span>
+                            <span><i class="ph ph-paw-print"></i> Thú cưng: <strong id="svc-preview-pets" class="text-sky-700">0 bé</strong></span>
                         </div>
                         <!-- Cụm Nạp Ví & Lịch Sử Ví Spa Ngay Trong Tiếp Nhận Dịch Vụ (Chỉ hiện khi đã chọn khách) -->
                         <div id="svc-spa-wallet-bar" class="hidden flex items-center gap-2 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
@@ -13287,6 +13367,7 @@
                                 <option value="wallet" id="batch-opt-pay-wallet">Trừ Ví Spa (Số dư: 0 đ)</option>
                                 <option value="cash">Tiền mặt</option>
                                 <option value="transfer">Chuyển khoản</option>
+                                <option value="card">Quẹt thẻ</option>
                             </select>
                             <span id="batch-payment-account-wrap" class="hidden items-center gap-1">
                                 <label class="text-xs font-bold text-slate-600">TK nhận:</label>
@@ -13500,38 +13581,7 @@
                 <div class="font-bold text-sky-900 text-xs flex items-center gap-1">
                     <span><i class="ph ph-users"></i> Phân Công Nhân Viên Làm (Thợ Spa):</span>
                 </div>
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-                    <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-0.5">NV Tiếp Nhận Bé:</label>
-                        <select id="prog-staff-receiver" class="border p-1.5 rounded w-full bg-white font-medium">
-                            <option value="">-- Chưa chọn --</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-0.5">NV Làm 1 (Tắm/Sấy):</label>
-                        <select id="prog-staff-worker1" class="border p-1.5 rounded w-full bg-white font-medium">
-                            <option value="">-- Chưa chọn --</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-0.5">NV Làm 2 (Phụ):</label>
-                        <select id="prog-staff-worker2" class="border p-1.5 rounded w-full bg-white font-medium">
-                            <option value="">-- Chưa chọn --</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-sky-700 mb-0.5">NV Cắt Tỉa Chính:</label>
-                        <select id="prog-staff-cutter" class="border p-1.5 rounded w-full bg-white font-medium">
-                            <option value="">-- Chưa chọn --</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-amber-700 mb-0.5">NV Nhuộm:</label>
-                        <select id="prog-staff-dyer" class="border p-1.5 rounded w-full bg-white font-medium">
-                            <option value="">-- Chưa chọn --</option>
-                        </select>
-                    </div>
-                </div>
+                <div id="prog-staff-picker" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
             </div>
 
             <!-- KHỐI 2: PHỤ THU & DỊCH VỤ GIA TĂNG -->
@@ -14390,10 +14440,10 @@
     <script src="/static/js/payacc.js?v=20261027_07"></script>
     <script src="/static/js/shifts.js?v=20261027_07"></script>
     <script src="/static/js/staff.js?v=20261027_07"></script>
-    <script src="/static/js/modules/contacts.js?v=20261027_07"></script>
-    <script src="/static/js/modules/spa.js?v=20261027_07"></script>
+    <script src="/static/js/modules/contacts.js?v=20261107_01"></script>
+    <script src="/static/js/modules/spa.js?v=20261107_02"></script>
     <script src="/static/js/modules/purchases.js?v=20261027_07"></script>
-    <script src="/static/js/modules/productions.js?v=20261030_02"></script>
+    <script src="/static/js/modules/productions.js?v=20261107_02"></script>
     <script src="/static/js/modules/cashflow.js?v=20261027_07"></script>
     <script src="/static/js/modules/hotel.js?v=20261027_07"></script>
     <script src="/static/js/modules/ai_assistant.js?v=20261027_07"></script>
@@ -14402,7 +14452,7 @@
     <script src="/static/js/modules/purchase_requests.js?v=20261029_01"></script>
     <script src="/static/js/chart.umd.min.js"></script>
     <script src="/static/js/modules/reports_analytics.js?v=20261027_07"></script>
-    <script src="/static/js/pos.js?v=20261030_02"></script>
+    <script src="/static/js/pos.js?v=20261107_01"></script>
     <script src="/static/js/modules/marketplace.js?v=20261027_07"></script>
     <script src="/static/js/clientlog.js?v=20261027_07"></script>
     <script src="/static/js/modules/hrm.js?v=20261027_07"></script>
@@ -17525,9 +17575,9 @@
 
     <!-- ==================== MODAL: KẾT NỐI NGUỒN GOOGLE SHEET KOC / KOL ==================== -->
     <div id="modal-koc-source" class="fixed inset-0 bg-black/60 hidden flex items-center justify-center z-[85] p-4 backdrop-blur-xs" onclick="if(event.target === this) closeKocSourceModal()">
-        <div class="bg-white rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200 text-xs">
-            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-                <h3 class="font-bold text-slate-800 text-sm" id="koc-source-modal-title"> Kết Nối Google Sheet KOC / KOL (Không khóa cứng)</h3>
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto border border-slate-200 text-xs">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 sticky top-0 z-10">
+                <h3 class="font-bold text-slate-800 text-sm" id="koc-source-modal-title"> Kết Nối Google Sheet KOC / KOL &amp; Chọn Cột Lấy Link</h3>
                 <button type="button" onclick="closeKocSourceModal()" class="text-slate-400 hover:text-slate-600 rounded-lg p-1 transition cursor-pointer text-base">&times;</button>
             </div>
             <div class="p-5 space-y-3">
@@ -17535,7 +17585,7 @@
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">Tên chiến dịch / Nguồn <span class="text-rose-500">*</span></label>
-                        <input id="koc-src-name" type="text" placeholder="VD: KOC Thanh Tháng 10/2026" class="w-full border border-slate-300 rounded-lg p-2 font-bold text-slate-800 focus:outline-none focus:border-sky-500">
+                        <input id="koc-src-name" type="text" placeholder="VD: THANH 10/2026" class="w-full border border-slate-300 rounded-lg p-2 font-bold text-slate-800 focus:outline-none focus:border-sky-500">
                     </div>
                     <div class="pos-month-widget" data-month-input="koc-src-month" data-allow-all="false">
                         <label class="block font-bold text-slate-700 mb-1">Tháng tính lương <span class="text-rose-500">*</span></label>
@@ -17556,25 +17606,61 @@
                     <label class="block font-bold text-slate-700 mb-1">Link Google Sheet (dán bất kỳ link Sheet nào chia sẻ quyền xem) <span class="text-rose-500">*</span></label>
                     <div class="flex gap-2">
                         <input id="koc-src-url" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." class="flex-1 border border-slate-300 rounded-lg p-2 font-mono text-slate-800 focus:outline-none focus:border-sky-500">
-                        <button type="button" id="btn-koc-inspect" onclick="inspectKocSheetTabs()" class="px-3 py-2 bg-sky-100 hover:bg-sky-200 text-sky-800 rounded-lg font-bold transition cursor-pointer whitespace-nowrap"> Tải DS Tab</button>
+                        <button type="button" id="btn-koc-inspect" onclick="inspectKocSheetTabs()" class="px-3 py-2 bg-sky-100 hover:bg-sky-200 text-sky-800 rounded-lg font-bold transition cursor-pointer whitespace-nowrap">1. Tải DS Tab</button>
                     </div>
                 </div>
-                <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <label class="block font-bold text-slate-700 mb-1">Tab DS KOC / Booking (tùy chọn)</label>
-                        <select id="koc-src-koc-tab" class="w-full border border-slate-300 rounded-lg p-2 font-semibold text-slate-800 bg-white focus:outline-none">
-                            <option value="">-- Không chọn / Tự trích từ video --</option>
-                        </select>
-                        <p class="text-xs text-slate-400 mt-0.5">VD: THANH 102026, Đôn 62026 (có cột Link Air)</p>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">2. Chọn Tab trong Google Sheet cần lấy dữ liệu <span class="text-rose-500">*</span></label>
+                    <select id="koc-src-koc-tab" onchange="onChangeKocPrimaryTab(this.value)" class="w-full border border-slate-300 rounded-lg p-2 font-bold text-slate-800 bg-white focus:outline-none focus:border-sky-500">
+                        <option value="">-- Bấm "1. Tải DS Tab" rồi chọn Tab --</option>
+                    </select>
+                </div>
+
+                <!-- Khung chọn Cột tự động đếm số link TikTok từng cột A..Z -->
+                <div id="koc-col-picker-box" class="p-3 rounded-xl bg-sky-50/60 border border-sky-200 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="font-bold text-sky-900">3. Chọn Cột Lấy Link Video (Tự đếm số link từng cột A..Z)</span>
+                        <span id="koc-col-picker-status" class="text-xs font-semibold text-sky-700">Tự động nhận diện</span>
                     </div>
-                    <div>
-                        <label class="block font-bold text-slate-700 mb-1">Tab Tổng Hợp Link &amp; View (tùy chọn)</label>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div class="sm:col-span-2">
+                            <label class="block font-bold text-slate-700 mb-1">Cột chứa Link Video TikTok <span class="text-rose-500">*</span></label>
+                            <select id="koc-src-col-video" class="w-full border border-emerald-400 rounded-lg p-2 font-bold text-emerald-900 bg-white focus:outline-none">
+                                <option value="">-- Tự động chọn cột Link Air / Link TikTok --</option>
+                            </select>
+                            <p class="text-xs text-slate-500 mt-0.5">Hệ thống chỉ lấy link đúng cột này (không hút nhầm cột LINK KOC giới thiệu kênh) và tự gộp các link dán trùng.</p>
+                        </div>
+                        <div>
+                            <label class="block font-semibold text-slate-700 mb-1">Cột Tên / ID KOC (tùy chọn)</label>
+                            <select id="koc-src-col-koc" class="w-full border border-slate-300 rounded-lg p-1.5 font-semibold text-slate-800 bg-white focus:outline-none">
+                                <option value="">-- Tự động / Tách từ link --</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block font-semibold text-slate-700 mb-1">Cột Sản phẩm mẫu (tùy chọn)</label>
+                            <select id="koc-src-col-product" class="w-full border border-slate-300 rounded-lg p-1.5 font-semibold text-slate-800 bg-white focus:outline-none">
+                                <option value="">-- Tự động --</option>
+                            </select>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block font-semibold text-slate-700 mb-1">Cột Lượt xem có sẵn trên Sheet (nếu có)</label>
+                            <select id="koc-src-col-views" class="w-full border border-slate-300 rounded-lg p-1.5 font-semibold text-slate-800 bg-white focus:outline-none">
+                                <option value="">-- Không có sẵn (Quét trực tiếp từ TikTok) --</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <details class="border border-slate-200 rounded-lg px-3 py-2 bg-slate-50/60">
+                    <summary class="font-semibold text-slate-600 cursor-pointer select-none">Nâng cao: Gộp thêm số Lượt Xem có sẵn từ 1 Tab phụ khác (tùy chọn)</summary>
+                    <div class="mt-2">
                         <select id="koc-src-video-tab" class="w-full border border-slate-300 rounded-lg p-2 font-semibold text-slate-800 bg-white focus:outline-none">
-                            <option value="">-- Không chọn --</option>
+                            <option value="">-- Không dùng Tab phụ --</option>
                         </select>
-                        <p class="text-xs text-slate-400 mt-0.5">VD: 2, Tiktok, Tiktok_ChiTiet (có cột Lượt xem)</p>
+                        <p class="text-xs text-slate-400 mt-0.5">Chỉ chọn khi anh có 1 tab riêng khác (VD: Tiktok_ChiTiet) đã có sẵn cột Lượt xem cần ghép sang.</p>
                     </div>
-                </div>
+                </details>
+
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">Nhân viên POS phụ trách (để cộng hoa hồng vào Bảng Lương HRM)</label>
                     <select id="koc-src-staff" class="w-full border border-slate-300 rounded-lg p-2 font-bold text-slate-800 bg-white focus:outline-none">
@@ -17621,6 +17707,16 @@
                     </div>
                     <div class="grid grid-cols-2 gap-3 pt-1 border-t border-slate-100">
                         <div>
+                            <label class="block font-bold text-slate-700 mb-1">Cộng / trừ video thủ công (+/-)</label>
+                            <input id="koc-rule-manual-adjust" type="number" step="1" value="0" placeholder="VD: +10 hoặc -5" class="w-full border border-slate-300 rounded-lg p-2 font-mono text-right font-bold text-sky-700">
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Du di cuối tháng trước (ngày)</label>
+                            <input id="koc-rule-grace-days" type="number" min="0" max="60" step="1" value="5" class="w-full border border-slate-300 rounded-lg p-2 font-mono text-right font-bold">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3 pt-1 border-t border-slate-100">
+                        <div>
                             <label class="block font-bold text-slate-700 mb-1">Mốc view Viral (view)</label>
                             <input id="koc-rule-viral-views" type="number" min="0" step="100" value="1000" class="w-full border border-slate-300 rounded-lg p-2 font-mono text-right">
                         </div>
@@ -17630,8 +17726,8 @@
                         </div>
                     </div>
                     <p class="text-xs text-slate-500 leading-relaxed bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                        <b>Công thức:</b> Số video tính thưởng = <code>MAX(0, Số video ≥ Mức view sàn − Định mức KPI trừ đi)</code>.<br>
-                        Để <b>Định mức KPI trừ đi = 0</b> nếu tính tiền từ video đạt chuẩn đầu tiên; đặt <b>200</b> nếu chỉ tính phần vượt 200 video.
+                        <b>Công thức:</b> Video tính thưởng = <code>MAX(0, Video đạt view + Duyệt tay từng dòng + Cộng/trừ tổng − Định mức KPI trừ đi)</code>.<br>
+                        Video trùng kỳ trước hoặc đăng quá hạn tháng cũ (trước <b>số ngày du di</b>) tự động bị loại trừ khi anh bấm <b>Ngoại lệ</b>.
                     </p>
                 </div>
                 <div class="flex justify-end gap-2 pt-2 border-t">

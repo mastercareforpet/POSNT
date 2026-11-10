@@ -4523,6 +4523,21 @@
     }
     window.loadHrmCommissions = loadHrmCommissions;
 
+    function exportHrmCommissionsExcel() {
+        const p = getHrmQueryPeriodParams();
+        const m = p.month;
+        const url = (hrmPeriodMode === 'range' && p.dateFrom && p.dateTo)
+            ? `/api/hrm/commissions/${m}/export-excel?date_from=${encodeURIComponent(p.dateFrom)}&date_to=${encodeURIComponent(p.dateTo)}`
+            : `/api/hrm/commissions/${m}/export-excel`;
+        const fname = `Bang_Hoa_Hong_HRM_${String(m || '').replace('-', '_')}.xlsx`;
+        if (typeof window.downloadWithAuth === 'function') {
+            window.downloadWithAuth(url, fname);
+        } else {
+            window.open(url, '_blank');
+        }
+    }
+    window.exportHrmCommissionsExcel = exportHrmCommissionsExcel;
+
     let commView = 'result';
     window.setCommView = function(view) {
         commView = view === 'config' ? 'config' : 'result';
@@ -4710,7 +4725,10 @@
                     `);
                 }
                 if (it.koc_commission > 0 || it.koc_videos > 0) {
-                    blocks.push(`<div class="font-mono text-sky-700 font-semibold mt-1">KOC TikTok: +${fmtN(it.koc_commission)} ₫ (${it.koc_qualified_videos || 0}/${it.koc_videos || 0} video đạt view)</div>`);
+                    const kocBreak = (it.koc_manual_approved_videos || 0) > 0
+                        ? `${it.koc_auto_qualified_videos || 0} đạt view + ${it.koc_manual_approved_videos} duyệt tay / ${it.koc_videos || 0} video`
+                        : `${it.koc_qualified_videos || 0}/${it.koc_videos || 0} video đạt view`;
+                    blocks.push(`<div class="font-mono text-sky-700 font-semibold mt-1">KOC TikTok: +${fmtN(it.koc_commission)} ₫ (${kocBreak})</div>`);
                 }
                 tmdtCell = blocks.join('');
             }

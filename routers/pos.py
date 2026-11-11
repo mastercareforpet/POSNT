@@ -2053,6 +2053,11 @@ def create_order(req: OrderCreate, user=Depends(require_permission("pos.sell")))
         conn.close()
         raise HTTPException(status_code=400, detail=str(e))
     conn.close()
+    try:  # Bao don moi len dien thoai (gui o nen sau khi tra response, loi khong anh huong don)
+        from services.web_push import queue_new_order
+        queue_new_order(code, final_amount, user_name, user.get("id") if isinstance(user, dict) else None)
+    except Exception:
+        logger.warning("Khong xep hang thong bao don moi", exc_info=True)
     return {
         "status": "ok",
         "order_code": code,

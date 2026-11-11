@@ -131,7 +131,8 @@ def _boot(env):
     os.environ["POS_RUNTIME"] = "cloudflare"
     os.environ["POS_DISABLE_BACKGROUND"] = "1"
     os.environ["POS_DB_PATH"] = os.path.join(_WORKDIR, "data", "unused.db")
-    for name in ("POS_JWT_SECRET", "POS_IMPORT_KEY", "POS_ADMIN_INITIAL_PASSWORD"):
+    for name in ("POS_JWT_SECRET", "POS_IMPORT_KEY", "POS_ADMIN_INITIAL_PASSWORD",
+                 "POS_VAPID_PRIVATE_KEY", "POS_VAPID_PUBLIC_KEY", "POS_VAPID_SUBJECT"):
         val = _env_str(env, name)
         if val:
             os.environ[name] = val
@@ -165,8 +166,23 @@ class PosStore(DurableObject):
 
 
 class Default(WorkerEntrypoint):
-    async def fetch(self, request):
+    def _stub(self):
         store = _env_str(self.env, "POS_STORE", "main") or "main"
         ns = self.env.POS
-        stub = ns.get(ns.idFromName(store))
-        return await stub.fetch(request.js_object)
+        return ns.get(ns.idFromName(store))
+
+    async def fetch(self, request):
+        return await self._stub().fetch(request.js_object)
+
+    async def scheduled(self, controller, *args):
+        """Cron (wrangler.toml [triggers]): goi /api/ping de Durable Object luon "am" trong gio ban hang.
+
+        Neu de nguoi (vai phut khong ai dung), Cloudflare tat app -> nguoi mo dau tien phai cho
+        Python + FastAPI khoi dong lai 7-11 giay. Ping moi phut giu app san sang (~0,5 s).
+        """
+        try:
+            resp = await self._stub().fetch("https://keepwarm.internal/api/ping")
+            await resp.text()  # doc het body, neu khong Durable Object bao loi stream bi dong
+            print(f"[pos-keepwarm] ping {int(resp.status)}")
+        except Exception as e:  # noqa: BLE001 - cron loi khong anh huong ban hang
+            print(f"[pos-keepwarm] ping loi: {e}")

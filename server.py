@@ -104,6 +104,7 @@ from routers.hotel import router as hotel_router
 from routers.ai_assistant import router as ai_assistant_router
 from routers.marketplace import router as marketplace_router
 from routers.hrm import router as hrm_router
+from routers.push import router as push_router
 
 if os.environ.get("POS_DB_BACKEND") == "do_fake":
     # Mo phong Cloudflare khi chay pytest: endpoint `def` chay trong transaction nhu ban that
@@ -149,6 +150,24 @@ async def activity_log_middleware(request: Request, call_next):
             logger.error("Ghi activity_log that bai", exc_info=True)
     return response
 
+# Thong bao day (Web Push): endpoint tao don chi xep hang; gui o nen SAU khi request thanh cong
+@app.middleware("http")
+async def push_flush_middleware(request: Request, call_next):
+    if request.method not in ("POST", "PUT"):
+        return await call_next(request)
+    from services import web_push
+    token = web_push.begin_request()
+    try:
+        response = await call_next(request)
+    finally:
+        items = web_push.end_request(token)
+    if items and response.status_code < 400:
+        try:
+            web_push.dispatch(items)
+        except Exception:
+            logger.error("Dat lich gui thong bao day that bai", exc_info=True)
+    return response
+
 # Khởi tạo database
 init_db()
 
@@ -156,7 +175,8 @@ init_db()
 if not os.environ.get("VERCEL") and not os.environ.get("POS_DISABLE_BACKGROUND"):
     from backup_service import start_backup_scheduler
     start_backup_scheduler()
-    if os.environ.get("POS_SIBLING_MODE") != "1":
+    # Telegram da duoc thay bang Thong bao day tren app (routers/push.py). Bat lai: dat POS_ENABLE_TELEGRAM=1
+    if os.environ.get("POS_SIBLING_MODE") != "1" and os.environ.get("POS_ENABLE_TELEGRAM") == "1":
         try:
             from services.telegram_bot import start_telegram_bot_service
             start_telegram_bot_service()
@@ -695,7 +715,7 @@ for _r in (
     products_router, pos_router, inventory_router, bom_router, partners_router,
     pets_router, service_router, purchases_router, production_router, cashbook_router,
     price_lists_router, router_segments, promotions_router, oem_router, topup_router,
-    hotel_router, ai_assistant_router, marketplace_router, hrm_router,
+    hotel_router, ai_assistant_router, marketplace_router, hrm_router, push_router,
 ):
     app.include_router(_r, dependencies=_LOGIN_REQUIRED)
 

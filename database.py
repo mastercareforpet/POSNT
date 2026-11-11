@@ -1724,6 +1724,10 @@ def init_db():
         value TEXT
     )''')
 
+    # 9a. Thiet bi nhan thong bao day (Web Push) - services/web_push.py
+    from services.web_push import ensure_schema as _ensure_push_schema
+    _ensure_push_schema(cur, force=True)
+
     # 9b. Phan quyen theo role (tick-box) - owner luon full quyen, khong luu trong bang nay
     cur.execute('''
     CREATE TABLE IF NOT EXISTS role_permissions (

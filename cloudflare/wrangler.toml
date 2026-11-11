@@ -24,6 +24,12 @@ new_sqlite_classes = ["PosStore"]
 [vars]
 POS_STORE = "main"
 
+# Giu app "am" trong gio ban hang (6:00-23:59 gio VN = 23:00-16:59 UTC): moi phut Worker tu goi
+# /api/ping (cloudflare/entry.py Default.scheduled) -> khach mo POS khong phai cho khoi dong lai 7-11 s.
+# Can goi Workers Paid. Muon tat: xoa khoi [triggers] roi deploy lai.
+[triggers]
+crons = ["* 23 * * *", "* 0-16 * * *"]
+
 # Bi mat (KHONG ghi vao file nay) - dat 1 lan bang lenh:
 #   npx wrangler secret put POS_JWT_SECRET              (chuoi ngau nhien dai, ky phien dang nhap)
 #   npx wrangler secret put POS_ADMIN_INITIAL_PASSWORD  (mat khau admin ban dau truoc khi nap du lieu that)

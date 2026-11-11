@@ -216,6 +216,19 @@ def save_orders(cur, account_id: int, raw_orders: list) -> dict:
             seller_name = excluded.seller_name, updated_at = CURRENT_TIMESTAMP
     """
     chunk_size = 200
+    # Don chua co trong DB truoc lan dong bo nay -> bao "don san moi" (chi doc, khong ghi them)
+    existing_sns = set()
+    _all = [p[0] for p in parsed_orders]
+    for i in range(0, len(_all), chunk_size):
+        _chunk = _all[i:i + chunk_size]
+        cur.execute(f"SELECT order_sn FROM marketplace_orders WHERE platform = 'pancake' AND order_sn IN ({','.join('?' for _ in _chunk)})",
+                    tuple(_chunk))
+        existing_sns.update(r["order_sn"] for r in cur.fetchall())
+    try:
+        from services.web_push import queue_marketplace_orders
+        queue_marketplace_orders("pancake", [sn for sn in _all if sn not in existing_sns], total_seen=len(_all))
+    except Exception:  # noqa: BLE001 - thong bao khong duoc lam hong dong bo
+        pass
     order_tuples = [p[1] for p in parsed_orders]
     for i in range(0, len(order_tuples), chunk_size):
         cur.executemany(upsert_sql, order_tuples[i:i + chunk_size])

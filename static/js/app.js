@@ -658,6 +658,7 @@
             });
 
             if (subId === 'company') loadCompanySettings();
+            if (subId === 'push' && window.PosPush) window.PosPush.render();
             if (subId === 'templates') {
                 if (typeof loadSettings === 'function') loadSettings();
                 else if (typeof window.loadSettings === 'function') window.loadSettings();

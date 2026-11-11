@@ -10595,7 +10595,12 @@
                             <svg class="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="9"/></svg>
                             <span>Nhật Ký Hoạt Động</span>
                         </button>
-                        <button onclick="switchSettingsSubTab('telegram')" class="settings-subtab-btn px-3 py-1.5 rounded-lg text-sky-700 hover:bg-sky-50 flex items-center gap-1.5 border border-sky-200 transition" data-sub="telegram" data-role="owner">
+                        <button onclick="switchSettingsSubTab('push')" class="settings-subtab-btn px-3 py-1.5 rounded-lg text-sky-700 hover:bg-sky-50 flex items-center gap-1.5 border border-sky-200 transition" data-sub="push">
+                            <span>🔔</span>
+                            <span>Thông Báo Đơn Mới</span>
+                        </button>
+                        <!-- Telegram da tat (thay bang Thong bao tren app); giu code de bat lai khi can: bo class "hidden" -->
+                        <button onclick="switchSettingsSubTab('telegram')" class="hidden settings-subtab-btn px-3 py-1.5 rounded-lg text-sky-700 hover:bg-sky-50 flex items-center gap-1.5 border border-sky-200 transition" data-sub="telegram" data-role="owner" data-disabled-feature="telegram">
                             <svg class="w-3.5 h-3.5 text-sky-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                             <span>Bot Telegram</span>
                         </button>
@@ -11240,6 +11245,24 @@
             </div>
 
             <!-- SUB 5: QUẢN LÝ & XÓA DỮ LIỆU -->
+            <!-- THÔNG BÁO ĐƠN MỚI (WEB PUSH) -->
+            <div id="settings-sub-push" class="hidden space-y-4">
+                <div class="bg-white rounded-xl shadow-xs border border-slate-200 p-4 max-w-2xl">
+                    <h3 class="font-bold text-slate-800 text-sm flex items-center gap-2">🔔 Thông báo đơn hàng mới trên thiết bị này</h3>
+                    <p class="text-slate-500 text-xs mt-1">Khi có đơn bán tại quầy hoặc đơn sàn mới, điện thoại/máy tính đã bật sẽ hiện thông báo — kể cả khi đang không mở POS. Bấm vào thông báo để mở đơn. Mỗi thiết bị (mỗi điện thoại, mỗi máy tính) bật riêng 1 lần.</p>
+                    <div id="push-settings-status" class="text-xs font-semibold text-slate-600 mt-3">Đang kiểm tra…</div>
+                    <div class="flex flex-wrap gap-2 mt-3">
+                        <button id="btn-push-enable" onclick="PosPush.onEnable()" class="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-xs transition shadow-xs">🔔 Bật thông báo</button>
+                        <button id="btn-push-test" onclick="PosPush.onTest()" class="hidden px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs transition shadow-xs">Gửi thử</button>
+                        <button id="btn-push-disable" onclick="PosPush.onDisable()" class="hidden px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">Tắt trên thiết bị này</button>
+                    </div>
+                    <div id="push-settings-msg" class="text-xs mt-2"></div>
+                    <div class="mt-4 text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                        <b>iPhone/iPad:</b> chỉ nhận được thông báo khi POS đã được cài ra màn hình chính (iOS 16.4 trở lên): mở POS bằng Safari → nút Chia sẻ → <i>Thêm vào Màn hình chính</i> → mở POS từ biểu tượng mới → vào đây bấm <b>Bật thông báo</b>.
+                    </div>
+                </div>
+            </div>
+
             <!-- SUB 6: KẾT NỐI TELEGRAM BOT & DUYỆT ADMIN -->
             <div id="settings-sub-telegram" class="hidden space-y-4">
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -14546,6 +14569,7 @@
     <script src="/static/js/pos.js?v=20261107_01"></script>
     <script src="/static/js/modules/marketplace.js?v=20261027_07"></script>
     <script src="/static/js/clientlog.js?v=20261027_07"></script>
+    <script src="/static/js/push.js?v=20261111_01"></script>
     <script src="/static/js/modules/hrm.js?v=20261027_07"></script>
     <script src="/static/js/modules/guide_tour.js?v=20261028_02"></script>
 

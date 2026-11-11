@@ -40,8 +40,13 @@ def _runtime_imports():
     return mods
 
 
+# Module co san trong Cloudflare Python Workers (Pyodide), chi import luoi khi chay tren Cloudflare,
+# khong cai bang pip -> khong can trong requirements.txt (vd services/web_push.py, do_db.py).
+CLOUDFLARE_RUNTIME = {"js", "pyodide", "workers"}
+
+
 def _third_party(mods):
-    stdlib = set(sys.stdlib_module_names)
+    stdlib = set(sys.stdlib_module_names) | CLOUDFLARE_RUNTIME
     local = {os.path.splitext(f)[0] for f in os.listdir(ROOT) if f.endswith(".py")}
     local |= {"routers", "scripts", "tests", "tools", "deploy", "services"}
     return {m for m in mods if m not in stdlib and m not in local}

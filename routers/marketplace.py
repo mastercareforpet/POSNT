@@ -442,6 +442,7 @@ async def sync_shopee_orders(req: MarketplaceOrderSyncRequest, user=Depends(get_
     synced_items = 0
     last_error = ""
     touched_ids = set()
+    new_shopee_sns = []  # don chua co truoc lan dong bo -> thong bao day
 
     # Duyệt qua các tab trạng thái Shopee (100: to_ship, 200: shipping, 300: completed, 400: cancelled)
     tabs_to_fetch = [req.order_tab] if req.order_tab else [100, 200, 300, 400]
@@ -515,6 +516,10 @@ async def sync_shopee_orders(req: MarketplaceOrderSyncRequest, user=Depends(get_
                         order_date = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
                     total_price = float(c.get("total_price", 0.0) or header.get("total_price", 0.0) or c.get("final_total", 0.0) or 0.0)
+
+                    cur.execute("SELECT 1 FROM marketplace_orders WHERE platform = 'shopee' AND order_sn = ?", (order_sn,))
+                    if not cur.fetchone() and order_sn not in new_shopee_sns:
+                        new_shopee_sns.append(order_sn)
 
                     # Lưu hoặc cập nhật đơn
                     cur.execute("""
@@ -599,6 +604,11 @@ async def sync_shopee_orders(req: MarketplaceOrderSyncRequest, user=Depends(get_
     cur.execute("UPDATE marketplace_accounts SET last_sync_at = ? WHERE id = ?", (now_vn, req.account_id))
     conn.commit()
     conn.close()
+    try:
+        from services.web_push import queue_marketplace_orders
+        queue_marketplace_orders("shopee", new_shopee_sns, total_seen=len(touched_ids) or None)
+    except Exception:
+        logger.warning("Khong xep hang thong bao don san moi", exc_info=True)
 
     return {
         "status": "ok",

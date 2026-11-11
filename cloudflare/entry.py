@@ -84,8 +84,8 @@ def _patch_sync_http_guard():
     httpx.Client.send = send
 
 
-# Doi ten co (v2) khi muon ap lai mat khau ban dau moi tu secrets-*.txt
-_PW_FLAG = "admin_initial_pw_applied_v2"
+# Doi ten co (v3, 2026-11-11 dat lai admin sau khi nap du lieu that) khi muon ap lai mat khau ban dau moi tu secrets-*.txt
+_PW_FLAG = "admin_initial_pw_applied_v3"
 
 
 def _apply_initial_admin_password_once():

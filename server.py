@@ -45,7 +45,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("pos_server")
 
-# httpx log mỗi request kèm full URL — URL Telegram chứa bot token -> chỉ log WARNING trở lên
+# httpx log mỗi request kèm full URL (có thể chứa token/key nhạy cảm) -> chỉ log WARNING trở lên
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # Ánh xạ URL prefix sang tên module để dispatch log riêng
@@ -175,13 +175,6 @@ init_db()
 if not os.environ.get("VERCEL") and not os.environ.get("POS_DISABLE_BACKGROUND"):
     from backup_service import start_backup_scheduler
     start_backup_scheduler()
-    # Telegram da duoc thay bang Thong bao day tren app (routers/push.py). Bat lai: dat POS_ENABLE_TELEGRAM=1
-    if os.environ.get("POS_SIBLING_MODE") != "1" and os.environ.get("POS_ENABLE_TELEGRAM") == "1":
-        try:
-            from services.telegram_bot import start_telegram_bot_service
-            start_telegram_bot_service()
-        except Exception as e:
-            logger.error(f"Khởi động Telegram Bot Service thất bại: {e}")
 
 # Mount static files
 def find_resource_path(relative_path: str) -> str:
@@ -721,7 +714,5 @@ for _r in (
 
 if os.environ.get("POS_RUNTIME") == "cloudflare" or os.environ.get("POS_DB_BACKEND") in ("do", "do_fake"):
     from routers.cf_admin import router as cf_admin_router
-    from routers.telegram_webhook import router as telegram_webhook_router
     app.include_router(cf_admin_router)  # tu kiem tra quyen (khoa nhap du lieu hoac owner)
-    app.include_router(telegram_webhook_router)  # webhook tu xac thuc bang secret token cua Telegram
  

@@ -2690,28 +2690,12 @@ def init_db():
     # Không tự gộp đối tác trùng tên khi khởi động: KH/NCC được phép trùng tên, chỉ chặn trùng SĐT.
     # Gộp thủ công khi cần: scripts/deduplicate_contacts.py
 
-    # ── Telegram Bot Admins & Requests ──
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS telegram_admins (
-        chat_id INTEGER PRIMARY KEY,
-        username TEXT,
-        first_name TEXT,
-        role TEXT DEFAULT 'admin',
-        approved_by TEXT,
-        approved_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        is_active INTEGER DEFAULT 1
-    )
-    """)
-
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS telegram_admin_requests (
-        chat_id INTEGER PRIMARY KEY,
-        username TEXT,
-        first_name TEXT,
-        status TEXT DEFAULT 'pending',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-    """)
+    # Đã bỏ tính năng Bot Telegram (thay bằng Web Push) -> dọn sạch 2 bảng cũ, không còn code nào đọc tới
+    try:
+        cur.execute("DROP TABLE IF EXISTS telegram_admins")
+        cur.execute("DROP TABLE IF EXISTS telegram_admin_requests")
+    except Exception:
+        pass
 
     # Tự động đồng bộ contacts.debt với purchases và orders tránh lệch công nợ NCC
     try:

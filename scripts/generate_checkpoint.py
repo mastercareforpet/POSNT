@@ -92,9 +92,9 @@ def main():
             },
             {
                 "id": "layer:background_services",
-                "name": "Tầng Dịch Vụ Nền & ChatOps",
-                "description": "Sao lưu Google Drive Webhook, Bot Telegram ChatOps tra cứu/hủy đơn, Activity Logger",
-                "core_files": ["backup_service.py", "services/telegram_bot.py", "activity_logger.py"]
+                "name": "Tầng Dịch Vụ Nền",
+                "description": "Sao lưu Google Drive Webhook, Activity Logger",
+                "core_files": ["backup_service.py", "activity_logger.py"]
             },
             {
                 "id": "layer:client_ui",
@@ -130,9 +130,9 @@ def main():
             },
             {
                 "step": 5,
-                "title": "Tác Nhân AI & ChatOps Nền",
-                "file": "routers/ai_assistant.py & services/telegram_bot.py",
-                "focus": "Role-Adaptive AI Hub, bóc tách hóa đơn Gemini 2.5 Flash, bot tra cứu và báo cáo qua Telegram"
+                "title": "Tác Nhân AI Hub",
+                "file": "routers/ai_assistant.py",
+                "focus": "Role-Adaptive AI Hub, bóc tách hóa đơn Gemini 2.5 Flash"
             }
         ],
         "zero_token_code_intelligence": {

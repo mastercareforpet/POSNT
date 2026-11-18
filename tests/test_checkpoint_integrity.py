@@ -43,3 +43,18 @@ def test_coding_standards_skill_has_checkpoint_protocol():
     assert "CHECKPOINT PROTOCOL" in content, "coding-standards must define CHECKPOINT PROTOCOL"
     assert ".ai/STATE.md" in content
     assert ".ai/MAP.html" in content
+
+
+def test_agent_gatekeeper_files_exist_and_point_to_trio():
+    agents_path = os.path.join(ROOT, "AGENTS.md")
+    claude_path = os.path.join(ROOT, "CLAUDE.md")
+    assert os.path.exists(agents_path), "AGENTS.md must exist at repo root for universal AI onboarding"
+    assert os.path.exists(claude_path), "CLAUDE.md (@AGENTS.md bridge) must exist at repo root"
+    with open(agents_path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+    assert len(lines) < 60, f"AGENTS.md must stay compact (<60 lines), found {len(lines)}"
+    txt = "".join(lines)
+    for req in (".ai/STATE.md", ".ai/checkpoints/PROJECT_STATE.json", ".ai/MAP.html", "codegraph"):
+        assert req in txt, f"AGENTS.md missing required reference: {req}"
+    with open(claude_path, "r", encoding="utf-8") as f:
+        assert f.read().strip().startswith("@AGENTS.md"), "CLAUDE.md must import @AGENTS.md"

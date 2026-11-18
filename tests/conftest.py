@@ -4,7 +4,7 @@ import tempfile
 import socket
 import pytest
 
-# Disable telegram poller / backup scheduler in tests
+# Disable backup scheduler in tests
 os.environ.setdefault("POS_DISABLE_BACKGROUND", "1")
 
 # T0.1 & T0.2: Ensure POS_DB_PATH is isolated in temporary directory for tests

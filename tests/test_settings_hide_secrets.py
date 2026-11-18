@@ -3,7 +3,7 @@ from database import get_db
 from server import app
 from tests.auth_helpers import owner_auth_headers
 
-SECRET_KEYS = ("gemini_api_key", "telegram_bot_token")
+SECRET_KEYS = ("gemini_api_key",)
 
 
 def test_get_settings_never_returns_secret_keys():

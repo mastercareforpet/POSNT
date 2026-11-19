@@ -1,12 +1,24 @@
 # PROJECT STATE — POS Petcare & Retail (Cloud D1 + Vercel + Local dual-server)
 
-**Checkpoint:** 2026-11-07 — Vá 3 Lỗ Hổng Bảo Mật Nghiêm Trọng (Vercel Bridge Auth, Chặn Leo Quyền Owner HRM, D1 Worker Fail-Closed) & Triệt Tiêu Lỗi Test Rò Override
+**Checkpoint:** 2026-11-19 — Gộp nhánh `petcare2/main` vào `merge-main-into-cloudflare` (19 file conflict), khôi phục 4 file bị git tự merge hỏng ngầm
+**Checkpoint trước:** 2026-11-07 — Vá 3 Lỗ Hổng Bảo Mật Nghiêm Trọng (Vercel Bridge Auth, Chặn Leo Quyền Owner HRM, D1 Worker Fail-Closed) & Triệt Tiêu Lỗi Test Rò Override
 **Lịch sử checkpoint:** `.ai/checkpoints/PROJECT_STATE.json`, `.ai/checkpoints/CHECKPOINT_2026_10_25.md`
 **Server:** Local `http://127.0.0.1:8998` (MCare, `data/pos.db`) + `:8997` (PetNT, `data/pos_instance2.db`) — `CAI_TAILSCALE_2_MAY_CHU.bat` / `CHAY_2_MAY_CHU.bat`
 **Cloud:** `https://mcarepet.vercel.app` & `https://petnt.vercel.app` (Edge Static CDN + Proxy `hkg1` + Cloudflare D1); deploy `scripts/deploy_2_vercel.py`
 **Working dir:** `D:/Projects_Hermes/pos-petcare2`
 **Remote:** `https://github.com/thienphuaegis-png/pos-pet-oem.git` (Branch: `main`)
 **Version:** `v3.6.121+` (`version_helper.py` + git)
+
+---
+
+## Phiên Merge (2026-11-19) — Gộp `petcare2/main` vào `merge-main-into-cloudflare`
+- **Việc làm:** Gộp 19 file conflict giữa nhánh Cloudflare (`cloudflare-workers`, HEAD `faaee4f`) và `petcare2/main` (`b010c60` — xóa Telegram, chuyển Web Push). Dùng skill `merge-reconciler`: phân loại từng conflict là *disjoint-intent* (giữ cả 2 tính năng không đụng nhau) hay *same-question-different-answer* (chọn 1 bên theo lý do kỹ thuật).
+- **Quyết định chính:** Giữ toàn bộ tính năng chỉ có trên Cloudflare (Web Push thông báo đơn mới `services/web_push.py`, PWA safe-area iPhone, Durable Object storage detect) + `httpx` thay `urllib.request` trong `scripts/import_hrm_from_sheets.py`/`services/koc_service.py` (bắt buộc vì Cloudflare Workers không có socket thô). Giữ tính năng gatekeeper `AGENTS.md`/`CLAUDE.md` tự sinh (`ensure_agent_gatekeeper()` trong `scripts/generate_checkpoint.py` + test tương ứng) từ `petcare2/main`.
+- **Sự cố phát hiện & khắc phục:** 4 file (`database.py`, `server.py`, `services/koc_service.py`, `activity_logger.py`) bị `git` tự động 3-way-merge "sạch" (không sinh conflict marker) nhưng thực chất xóa nhầm hàng trăm dòng — kể cả hàm `init_db()` trong `database.py`. Phát hiện qua `pytest` báo `ImportError: cannot import name 'init_db'`; đã xác minh từng file bằng diff dòng-theo-dòng (bỏ qua CRLF) với bản HEAD và khôi phục đúng nội dung HEAD (xác nhận là superset thật). Bài học: **không tin "file M không còn marker" là đã đúng — luôn diff lại toàn file với cả 2 nhánh trước khi `git add`.**
+- **Sự cố git (2):** 1 lần `git stash`/`git stash pop` để thử nghiệm đã vô tình xóa `.git/MERGE_HEAD` khiến `git commit` đầu tiên tạo commit 1-parent (không phải merge thật). Phát hiện qua `git log -1 --format="%P"` chỉ ra 1 parent; đã `git reset --soft HEAD~1`, phục hồi thủ công `.git/MERGE_HEAD` + `MERGE_MSG` từ `remotes/petcare2/main`, rồi `git commit --no-edit` lại đúng cách — commit cuối `13a2d2a` có 2 parent xác nhận.
+- **Môi trường:** Repo chưa có `.venv` — đã tạo mới bằng `uv venv .venv --python 3.11` + cài `requirements.txt` + `pytest`/`beautifulsoup4`/`requests`/`psycopg2-binary` (thiếu trong requirements.txt, có thể cần bổ sung sau).
+- **Kiểm thử:** `tests/test_checkpoint_integrity.py` + `tests/test_git_hygiene.py` **11/11 pass**. Chạy theo lô lớn suite đầy đủ (1041 test) phát hiện 2 vấn đề **đã xác minh có sẵn từ trước merge** (tái hiện y hệt trên `faaee4f` qua `git stash`), không phải do công việc gộp nhánh: (1) `test_audit_and_modules.py::test_module_hotel_toggle` fail 401 (thiếu auth header); (2) `PRAGMA wal_checkpoint(TRUNCATE)` treo vô hạn khi chạy nhiều file test liên tiếp trong venv mới (nghi do `activity_logger.py`'s `_log_worker` daemon thread giữ SQLite WAL write-lock) — cần điều tra riêng, không chặn merge.
+- **CodeGraph:** Đã `codegraph init . && codegraph sync .` lần đầu (repo chưa từng index) → 333 files, 7.837 nodes, 23.975 edges. `.ai/checkpoints/PROJECT_STATE.json` đã regenerate bằng `scripts/generate_checkpoint.py` với số liệu thật.
 
 ---
 

@@ -9858,6 +9858,8 @@
                     statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200"><span>⏳</span><span>Đang SX</span></span>';
                 } else if (o.status === 'RECEIVED') {
                     statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"><span>✅</span><span>Đã Nhận Hàng</span></span>';
+                } else if (o.status === 'CANCELLED') {
+                    statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200"><span>❌</span><span>Đã Hủy</span></span>';
                 } else {
                     statusBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">${o.status}</span>`;
                 }
@@ -9879,6 +9881,12 @@
                     primaryActionBtn = `
                         <button type="button" onclick="openModalReceiveOEM(${o.id})" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold shadow-2xs transition" title="Nhận hàng thực tế từ xưởng & quyết toán">
                             Nhận hàng
+                        </button>
+                    `;
+                } else if (o.status === 'CANCELLED') {
+                    primaryActionBtn = `
+                        <button type="button" onclick="viewOEMOrderDetail(${o.id})" class="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-medium border border-slate-200 transition" title="Xem chi tiết đơn đã hủy">
+                            Xem chi tiết
                         </button>
                     `;
                 } else {
@@ -9941,14 +9949,16 @@
                                             <button type="button" onclick="closeAllOEMActionMenus(); printOEMInspectionSheet(${o.id})" class="w-full px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-sky-700">
                                                 <span>🖨️</span> <span>In phiếu kiểm</span>
                                             </button>
+                                            ${o.status !== 'CANCELLED' ? `
                                             <button type="button" onclick="closeAllOEMActionMenus(); openModalEditOEM(${o.id})" class="w-full px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-sky-700">
                                                 <span>✏️</span> <span>Sửa</span>
-                                            </button>
+                                            </button>` : ''}
                                         </div>
                                         <div class="py-0.5">
+                                            ${o.status !== 'CANCELLED' ? `
                                             <button type="button" onclick="closeAllOEMActionMenus(); deleteOEMOrder(${o.id}, '${escapeHtml(o.code)}', '${o.status}')" class="w-full px-3 py-1.5 hover:bg-rose-50 flex items-center gap-2 text-rose-600 font-bold">
                                                 <span>🗑️</span> <span>Xóa</span>
-                                            </button>
+                                            </button>` : ''}
                                         </div>
                                     </div>
                                 </div>
@@ -11058,17 +11068,18 @@
         window.openModalEditOEM = openModalEditOEM;
 
         async function deleteOEMOrder(orderId, orderCode, status) {
-            let msg = `Bạn có chắc chắn muốn xóa đơn gia công OEM ${orderCode}?`;
+            let msg = `Bạn có chắc chắn muốn hủy đơn gia công OEM ${orderCode}?`;
             let subMsg = '';
 
             if (status === 'RECEIVED' || status === 'COMPLETED') {
                 subMsg = `⚠️ Đơn này ĐÃ NHẬN HÀNG. Hệ thống sẽ tự động:\n` +
                          `1. Trừ lại số lượng thành phẩm đã nhập vào Kho Đích.\n` +
                          `2. Hoàn trả lại số lượng tem nhãn, chai lọ, vật tư BOM vào Kho Xưởng.\n` +
-                         `3. Hủy/Xóa các phiếu chi thanh toán trong Sổ Quỹ Cashbook.\n` +
-                         `4. Giảm nợ NCC tương ứng.`;
+                         `3. Đánh dấu hủy các phiếu chi liên quan trong Sổ Quỹ Cashbook (vẫn giữ lại để tra cứu).\n` +
+                         `4. Giảm nợ NCC tương ứng.\n` +
+                         `Đơn sẽ chuyển sang trạng thái "Đã Hủy" và vẫn xem lại được trong danh sách (lọc "Đã hủy").`;
             } else if (status === 'DEPOSITED') {
-                subMsg = `⚠️ Đơn này ĐÃ CỌC TIỀN. Hệ thống sẽ tự động xóa phiếu chi cọc trong Sổ Quỹ Cashbook và xóa đơn hàng.`;
+                subMsg = `⚠️ Đơn này ĐÃ CỌC TIỀN. Hệ thống sẽ đánh dấu hủy phiếu chi cọc trong Sổ Quỹ Cashbook (giữ lại để tra cứu) và chuyển đơn sang trạng thái "Đã Hủy".`;
             } else {
                 subMsg = `Thao tác xóa sẽ loại bỏ hoàn toàn đơn hàng khỏi hệ thống và không thể khôi phục.`;
             }
@@ -11076,32 +11087,42 @@
             let confirmed = false;
             if (typeof window.showConfirmModal === 'function') {
                 confirmed = await window.showConfirmModal({
-                    title: `Cảnh Báo Xóa Đơn OEM ${orderCode}`,
+                    title: `Cảnh Báo Hủy Đơn OEM ${orderCode}`,
                     message: msg,
                     subMessage: subMsg,
-                    confirmText: 'Xác Nhận Xóa & Hoàn Tác',
+                    confirmText: 'Xác Nhận Hủy & Hoàn Tác',
                     cancelText: 'Hủy bỏ',
                     type: 'danger',
                     icon: '🗑️'
                 });
             } else if (typeof window.customConfirm === 'function') {
-                confirmed = await window.customConfirm(subMsg ? `${msg}\n\n${subMsg}` : msg, `Xóa đơn OEM ${orderCode}`, { type: 'danger', okText: 'Xác Nhận Xóa' });
+                confirmed = await window.customConfirm(subMsg ? `${msg}\n\n${subMsg}` : msg, `Hủy đơn OEM ${orderCode}`, { type: 'danger', okText: 'Xác Nhận Hủy' });
             } else {
                 confirmed = confirm(subMsg ? `${msg}\n\n${subMsg}` : msg);
             }
 
             if (!confirmed) return;
+
+            let reason = null;
+            if (status !== 'DRAFT') {
+                reason = prompt('Lý do hủy đơn gia công (không bắt buộc):', '') || '';
+            }
+
             try {
-                const res = await fetch(`/api/oem/orders/${orderId}`, { method: 'DELETE' });
+                const res = await fetch(`/api/oem/orders/${orderId}`, {
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reason: reason || null })
+                });
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.detail || 'Lỗi xóa đơn OEM');
+                    throw new Error(err.detail || 'Lỗi hủy đơn OEM');
                 }
                 const data = await res.json().catch(() => ({}));
                 if (typeof showToast === 'function') {
-                    showToast(data.message || `Đã xóa đơn OEM ${orderCode} thành công.`, 'success');
+                    showToast(data.message || `Đã hủy đơn OEM ${orderCode} thành công.`, 'success');
                 } else {
-                    alert(`✅ ${data.message || `Đã xóa đơn OEM ${orderCode} thành công.`}`);
+                    alert(`✅ ${data.message || `Đã hủy đơn OEM ${orderCode} thành công.`}`);
                 }
                 closeModalDetailOEM();
                 loadOEMData();

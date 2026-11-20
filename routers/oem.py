@@ -574,8 +574,11 @@ def update_oem_order(order_id: int, req: OEMOrderUpdate, user=Depends(require_pe
     finally:
         conn.close()
 
+class OEMOrderCancelRequest(BaseModel):
+    reason: Optional[str] = None
+
 @router.delete("/api/oem/orders/{order_id}")
-def delete_oem_order(order_id: int, user=Depends(get_current_user)):
+def delete_oem_order(order_id: int, req: Optional[OEMOrderCancelRequest] = None, user=Depends(get_current_user)):
     conn = get_db()
     cur = conn.cursor()
     try:
@@ -586,6 +589,9 @@ def delete_oem_order(order_id: int, user=Depends(get_current_user)):
 
         order = dict(o)
         status = order.get("status")
+
+        if status == "CANCELLED":
+            raise HTTPException(status_code=400, detail="Đơn gia công này đã bị hủy trước đó")
 
         if status != "DRAFT":
             if user.get("role") not in ("owner", "admin") and not check_permission(user.get("id"), user.get("role", ""), "oem.manage"):
@@ -647,14 +653,26 @@ def delete_oem_order(order_id: int, user=Depends(get_current_user)):
             if order.get("payment_status") != "PAID" and remaining_debt > 0 and order.get("partner_id"):
                 cur.execute("UPDATE contacts SET debt = MAX(0, debt - ?) WHERE id = ?", (remaining_debt, order["partner_id"]))
 
-        # 2. Xóa toàn bộ phiếu chi cashbook liên quan đến đơn OEM này
-        cur.execute("DELETE FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ?", (order_id,))
+        # 2. Giữ lại phiếu chi cashbook liên quan (không xóa, chỉ đánh dấu đã hủy để tra cứu)
+        cur.execute('''
+        UPDATE cashbook SET note = COALESCE(note, '') || ' (Đã hủy đơn OEM — hoàn ứng)'
+        WHERE ref_type = 'oem_order' AND ref_id = ?
+        ''', (order_id,))
 
-        # 3. Xóa chi tiết đơn và đơn hàng
-        cur.execute("DELETE FROM oem_order_items WHERE order_id = ?", (order_id,))
-        cur.execute("DELETE FROM oem_orders WHERE id = ?", (order_id,))
+        # 3. Nháp (DRAFT) chưa có tác động tiền/kho -> xóa thẳng như trước, không cần giữ lịch sử.
+        # Đơn đã đặt cọc/nhận hàng -> soft-cancel (giữ bản ghi + audit trail để xem lại lịch sử).
+        if status == "DRAFT":
+            cur.execute("DELETE FROM oem_order_items WHERE order_id = ?", (order_id,))
+            cur.execute("DELETE FROM oem_orders WHERE id = ?", (order_id,))
+        else:
+            user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
+            now_vn = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute('''
+            UPDATE oem_orders SET status = 'CANCELLED', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
+            WHERE id = ?
+            ''', (now_vn, user_name, ((req.reason if req else None) or '').strip() or None, order_id))
         conn.commit()
-        return {"success": True, "message": f"Đã xóa đơn gia công OEM {order['code']} và hoàn tác tồn kho, sổ quỹ thành công"}
+        return {"success": True, "message": f"Đã hủy đơn gia công OEM {order['code']} và hoàn tác tồn kho, sổ quỹ thành công"}
     except HTTPException:
         raise
     except Exception as e:

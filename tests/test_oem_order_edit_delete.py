@@ -139,9 +139,13 @@ def test_oem_order_edit_and_delete_with_rollback():
     # 6. Kiểm tra hoàn tác tồn kho & sổ quỹ:
     db = get_db()
     cur = db.cursor()
-    # Đơn hàng trong oem_orders đã bị xóa
-    cur.execute("SELECT * FROM oem_orders WHERE id = ?", (order_id,))
-    assert cur.fetchone() is None
+    # Đơn hàng chuyển sang soft-cancel (status='CANCELLED'), KHÔNG còn xóa cứng khỏi DB
+    # để giữ lịch sử tra cứu (xem tab "Lịch Sử Đã Hủy").
+    cur.execute("SELECT status, cancelled_at, cancelled_by FROM oem_orders WHERE id = ?", (order_id,))
+    row = cur.fetchone()
+    assert row is not None
+    assert row["status"] == "CANCELLED"
+    assert row["cancelled_at"] is not None
 
     # Thành phẩm tại kho đích bị trừ lại 20 (về 0)
     cur.execute("SELECT quantity FROM product_inventory WHERE warehouse_id = ? AND product_id = ?", (dest_wh_id, prod_id))
@@ -151,11 +155,14 @@ def test_oem_order_edit_and_delete_with_rollback():
     cur.execute("SELECT quantity FROM inventory WHERE warehouse_id = ? AND ingredient_id = ?", (oem_wh_id, ing_id))
     assert cur.fetchone()["quantity"] == 100.0
 
-    # Toàn bộ phiếu chi cashbook của đơn hàng đã được xóa sạch
+    # Phiếu chi cashbook vẫn được giữ lại (đánh dấu đã hủy trong note), không xóa để tra cứu lịch sử
     cur.execute("SELECT COUNT(*) as cnt FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ?", (order_id,))
-    assert cur.fetchone()["cnt"] == 0
+    assert cur.fetchone()["cnt"] >= 1
 
-    # Cleanup test data
+    # Cleanup test data (phải xóa order/items trước do FK RESTRICT product/ingredient)
+    cur.execute("DELETE FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ?", (order_id,))
+    cur.execute("DELETE FROM oem_order_items WHERE order_id = ?", (order_id,))
+    cur.execute("DELETE FROM oem_orders WHERE id = ?", (order_id,))
     cur.execute("DELETE FROM product_bom WHERE product_id = ?", (prod_id,))
     cur.execute("DELETE FROM product_inventory WHERE product_id = ?", (prod_id,))
     cur.execute("DELETE FROM inventory WHERE ingredient_id = ?", (ing_id,))

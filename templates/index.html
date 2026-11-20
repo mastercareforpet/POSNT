@@ -5059,6 +5059,9 @@
                             <button type="button" onclick="togglePurchaseSubView('price-history')" id="btn-subtab-po-price-hist" class="py-1.5 px-3 rounded-md font-semibold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
                                 <span><i class="ph ph-trend-up"></i></span> <span>Biến Động Giá</span>
                             </button>
+                            <button type="button" onclick="togglePurchaseSubView('cancelled')" id="btn-subtab-po-cancelled" class="py-1.5 px-3 rounded-md font-semibold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
+                                <span><i class="ph ph-clock-counter-clockwise"></i></span> <span>Lịch Sử Đã Hủy</span>
+                            </button>
                         </div>
 
                         <!-- Actions -->
@@ -5273,6 +5276,42 @@
                                 <tbody id="table-price-history-all">
                                     <tr>
                                         <td colspan="10" class="p-4 text-center text-gray-400">Đang tải phân tích biến động giá...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- VIEW: LỊCH SỬ PHIẾU NHẬP ĐÃ HỦY -->
+                <div id="purchase-cancelled-view" class="hidden space-y-4">
+                    <div class="bg-white p-4 rounded-lg shadow-sm border space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3 text-xs">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <input type="text" id="cancelled-po-search" oninput="debounceLoadCancelledPurchases()" placeholder="Tìm mã phiếu, NCC, lý do hủy..." class="border p-1.5 rounded w-72">
+                            </div>
+                            <div class="text-xs text-gray-500 font-medium">
+                                <i class="ph ph-clock-counter-clockwise"></i> Các phiếu nhập đã bị hủy vẫn được lưu lại để tra cứu (không xóa khỏi hệ thống)
+                            </div>
+                        </div>
+
+                        <div class="overflow-x-auto max-h-[600px]">
+                            <table class="w-full text-left border-collapse text-xs">
+                                <thead class="bg-gray-50 sticky top-0 border-b">
+                                    <tr>
+                                        <th class="p-2.5">Mã Phiếu</th>
+                                        <th class="p-2.5">Nhà Cung Cấp</th>
+                                        <th class="p-2.5 text-right">Tổng Tiền</th>
+                                        <th class="p-2.5">Nguồn Tiền</th>
+                                        <th class="p-2.5">Người Hủy</th>
+                                        <th class="p-2.5">Thời Gian Hủy</th>
+                                        <th class="p-2.5">Lý Do Hủy</th>
+                                        <th class="p-2.5 text-center">Chi Tiết</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="table-purchases-cancelled">
+                                    <tr>
+                                        <td colspan="8" class="p-4 text-center text-gray-400">Đang tải lịch sử phiếu nhập đã hủy...</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -5518,6 +5557,7 @@
                                                 <option value="DRAFT">Nháp (Chưa cọc)</option>
                                                 <option value="DEPOSITED">Đang SX (Đã cọc 50%)</option>
                                                 <option value="RECEIVED">Đã nhận hàng</option>
+                                                <option value="CANCELLED">❌ Đã hủy (Lịch sử)</option>
                                             </select>
                                         </div>
                                     </div>
@@ -8674,17 +8714,15 @@
                             <input type="number" id="pay-po-amount" class="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sky-600 text-sm outline-none focus:border-sky-500" placeholder="0">
                         </div>
                         <div>
-                            <label class="block font-bold text-slate-700 mb-1">Nguồn tiền:</label>
-                            <select id="pay-po-fund" class="w-full border border-slate-300 rounded-lg p-2 font-semibold">
-                                <option value="PERSONAL">Cá Nhân (Không VAT)</option>
-                                <option value="COMPANY">Công Ty (Có VAT)</option>
-                            </select>
-                        </div>
-                        <div>
                             <label class="block font-bold text-slate-700 mb-1">Chi từ tài khoản:</label>
                             <select id="pay-po-account" class="w-full border border-slate-300 rounded-lg p-2 font-semibold bg-white">
                                 <option value="">-- Tự chọn theo nguồn tiền --</option>
                             </select>
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Nguồn tiền (tự động theo tài khoản):</label>
+                            <input type="hidden" id="pay-po-fund" value="PERSONAL">
+                            <div id="pay-po-fund-badge" class="w-full border border-slate-200 rounded-lg p-2 font-bold bg-slate-50 text-slate-600 text-center">👤 Cá Nhân (Không VAT)</div>
                         </div>
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">Ghi chú phiếu chi:</label>

@@ -58,6 +58,11 @@ def test_oem_order_discount_vnd_and_percent():
 
     conn = get_db()
     cur = conn.cursor()
+    # Đơn đã đặt cọc -> soft-cancel (giữ bản ghi để tra cứu lịch sử) nên phải xóa order/items
+    # trước khi xóa contact/warehouse/product (FK RESTRICT) để cleanup sạch dữ liệu test.
+    cur.execute("DELETE FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ?", (order_id,))
+    cur.execute("DELETE FROM oem_order_items WHERE order_id = ?", (order_id,))
+    cur.execute("DELETE FROM oem_orders WHERE id = ?", (order_id,))
     cur.execute("DELETE FROM warehouses WHERE id = 66602")
     cur.execute("DELETE FROM contacts WHERE id = 66601")
     cur.execute("DELETE FROM products WHERE id = 66603")

@@ -88,10 +88,10 @@ def get_supplier_items(supplier_id: int):
     return rows
 
 @router.get("/api/purchases")
-def list_purchases(limit: int = 50):
+def list_purchases(limit: int = 50, status: Optional[str] = None):
     conn = get_db()
     cur = conn.cursor()
-    cur.execute('''
+    query = '''
     SELECT p.*, c.name as supplier_name, c.phone as supplier_phone, w.name as warehouse_name,
            (SELECT COUNT(*) FROM purchase_items WHERE purchase_id = p.id) as item_count,
            (SELECT cb.code FROM cashbook cb WHERE cb.ref_type = 'purchase' AND cb.ref_id = p.id ORDER BY cb.id DESC LIMIT 1) as cashbook_code,
@@ -100,9 +100,14 @@ def list_purchases(limit: int = 50):
     FROM purchases p
     LEFT JOIN contacts c ON p.supplier_id = c.id
     LEFT JOIN warehouses w ON p.warehouse_id = w.id
-    ORDER BY p.id DESC
-    LIMIT ?
-    ''', (limit,))
+    '''
+    params = []
+    if status:
+        query += " WHERE p.status = ?"
+        params.append(status)
+    query += " ORDER BY p.id DESC LIMIT ?"
+    params.append(limit)
+    cur.execute(query, params)
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
     return rows
@@ -984,11 +989,15 @@ def confirm_purchase_order(code: str, user=Depends(require_permission("purchases
     finally:
         conn.close()
 
+class PurchaseCancelRequest(BaseModel):
+    reason: Optional[str] = None
+
 @router.delete("/api/purchases/{code}")
-def delete_purchase(code: str, user=Depends(get_current_user)):
+def delete_purchase(code: str, req: Optional[PurchaseCancelRequest] = None, user=Depends(get_current_user)):
     """
-    Xóa/Hủy phiếu nhập hàng: Hoàn lại tồn kho, công nợ NCC và xóa phiếu.
-    Đối với hóa đơn nháp (draft): Nhân viên được phép xóa.
+    Hủy phiếu nhập hàng (soft-cancel): Hoàn lại tồn kho, công nợ NCC, giữ lại
+    bản ghi với status='cancelled' để tra cứu lịch sử (không xóa cứng khỏi DB).
+    Đối với hóa đơn nháp (draft): Nhân viên được phép hủy (xóa thẳng, chưa có tác động tiền/kho).
     Đối với phiếu đã nhận/chờ nhận: Yêu cầu quyền owner/admin.
     """
     conn = get_db()
@@ -998,6 +1007,9 @@ def delete_purchase(code: str, user=Depends(get_current_user)):
         p = cur.fetchone()
         if not p:
             raise HTTPException(status_code=404, detail="Không tìm thấy phiếu nhập")
+
+        if p["status"] == 'cancelled':
+            raise HTTPException(status_code=400, detail="Phiếu nhập này đã bị hủy trước đó")
 
         if p["status"] != 'draft' and user.get("role") not in ("owner", "admin"):
             raise HTTPException(status_code=403, detail="Chỉ Quản trị viên mới được quyền xóa phiếu nhập đã duyệt hoặc đã nhận hàng")
@@ -1037,16 +1049,32 @@ def delete_purchase(code: str, user=Depends(get_current_user)):
                     VALUES ('product', ?, ?, 'ADJUST', ?, ?, ?)
                     ''', (item["product_id"], p["warehouse_id"], -item["quantity"], bal_p_after, f"Hủy phiếu nhập {code}"))
 
-            # Hoàn lại công nợ NCC
+            # Hoàn lại công nợ NCC (tổng + đúng quỹ cá nhân/công ty theo fund_source gốc của phiếu)
             if p["debt_amount"] > 0 and p["supplier_id"]:
                 cur.execute("UPDATE contacts SET debt = MAX(0, debt - ?) WHERE id = ?", (p["debt_amount"], p["supplier_id"]))
+                fund_source_orig = (p["fund_source"] or "PERSONAL").upper()
+                if fund_source_orig == "PERSONAL":
+                    cur.execute("UPDATE contacts SET initial_debt_personal = MAX(0.0, initial_debt_personal - ?) WHERE id = ?", (p["debt_amount"], p["supplier_id"]))
+                else:
+                    cur.execute("UPDATE contacts SET initial_debt_company = MAX(0.0, initial_debt_company - ?) WHERE id = ?", (p["debt_amount"], p["supplier_id"]))
 
-            # Xóa bản ghi thu chi cashbook liên quan
-            cur.execute("DELETE FROM cashbook WHERE ref_type = 'purchase' AND ref_id = ?", (p["id"],))
+            # Giữ lại bản ghi thu chi cashbook liên quan (không xóa, chỉ đánh dấu đã hủy)
+            cur.execute('''
+            UPDATE cashbook SET note = COALESCE(note, '') || ' (Đã hủy phiếu nhập — hoàn ứng)'
+            WHERE ref_type = 'purchase' AND ref_id = ?
+            ''', (p["id"],))
 
-        # Xóa purchase_items và purchase
-        cur.execute("DELETE FROM purchase_items WHERE purchase_id = ?", (p["id"],))
-        cur.execute("DELETE FROM purchases WHERE id = ?", (p["id"],))
+        if p["status"] == 'draft':
+            # Nháp chưa có tác động tiền/kho nào -> xóa thẳng như trước, không cần giữ lịch sử
+            cur.execute("DELETE FROM purchase_items WHERE purchase_id = ?", (p["id"],))
+            cur.execute("DELETE FROM purchases WHERE id = ?", (p["id"],))
+        else:
+            user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
+            now_vn = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute('''
+            UPDATE purchases SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
+            WHERE id = ?
+            ''', (now_vn, user_name, ((req.reason if req else None) or '').strip() or None, p["id"]))
 
         conn.commit()
     except HTTPException:

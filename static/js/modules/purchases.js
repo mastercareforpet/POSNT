@@ -715,15 +715,18 @@
             const listView = document.getElementById('purchase-list-view');
             const compareView = document.getElementById('purchase-compare-view');
             const priceHistView = document.getElementById('purchase-price-history-view');
+            const cancelledView = document.getElementById('purchase-cancelled-view');
 
             const tabList = document.getElementById('btn-subtab-po-list');
             const tabCompare = document.getElementById('btn-subtab-po-compare');
             const tabPriceHist = document.getElementById('btn-subtab-po-price-hist');
+            const tabCancelled = document.getElementById('btn-subtab-po-cancelled');
 
             // Ẩn tất cả view
             if (listView) listView.classList.add('hidden');
             if (compareView) compareView.classList.add('hidden');
             if (priceHistView) priceHistView.classList.add('hidden');
+            if (cancelledView) cancelledView.classList.add('hidden');
 
             const inactiveCls = "py-1.5 px-3 rounded-md font-semibold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5";
             const activeCls = "py-1.5 px-3 rounded-md font-bold transition flex items-center gap-1.5 bg-sky-600 text-white shadow-xs";
@@ -731,6 +734,7 @@
             if (tabList) tabList.className = inactiveCls;
             if (tabCompare) tabCompare.className = inactiveCls;
             if (tabPriceHist) tabPriceHist.className = inactiveCls;
+            if (tabCancelled) tabCancelled.className = inactiveCls;
 
             if (view === 'compare') {
                 if (compareView) compareView.classList.remove('hidden');
@@ -740,6 +744,10 @@
                 if (priceHistView) priceHistView.classList.remove('hidden');
                 if (tabPriceHist) tabPriceHist.className = activeCls;
                 loadPriceHistoryAllData();
+            } else if (view === 'cancelled') {
+                if (cancelledView) cancelledView.classList.remove('hidden');
+                if (tabCancelled) tabCancelled.className = activeCls;
+                loadCancelledPurchasesHistory();
             } else {
                 // Mặc định về danh sách đơn hàng
                 if (listView) listView.classList.remove('hidden');
@@ -753,8 +761,62 @@
                 loadPriceComparisonData();
             } else if (currentPurchaseSubView === 'price-history') {
                 loadPriceHistoryAllData();
+            } else if (currentPurchaseSubView === 'cancelled') {
+                loadCancelledPurchasesHistory();
             } else {
                 loadPurchasesList();
+            }
+        }
+
+        let debounceCancelledPoTimer = null;
+        function debounceLoadCancelledPurchases() {
+            clearTimeout(debounceCancelledPoTimer);
+            debounceCancelledPoTimer = setTimeout(loadCancelledPurchasesHistory, 300);
+        }
+
+        async function loadCancelledPurchasesHistory() {
+            const tbody = document.getElementById('table-purchases-cancelled');
+            if (!tbody) return;
+            if (typeof renderTableSkeleton === 'function') renderTableSkeleton(tbody, 4, 8);
+            try {
+                const res = await fetch('/api/purchases?status=cancelled&limit=500');
+                let list = await res.json();
+
+                const kw = (document.getElementById('cancelled-po-search')?.value || '').trim();
+                if (kw) {
+                    list = list.filter(p => {
+                        const target = `${p.code} ${p.supplier_name || ''} ${p.cancel_reason || ''}`;
+                        return fuzzyMatch(kw, target);
+                    });
+                }
+
+                if (!list.length) {
+                    tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-slate-400 font-medium">Chưa có phiếu nhập nào bị hủy</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = list.map(p => {
+                    const isCompany = (p.fund_source || 'PERSONAL') === 'COMPANY';
+                    const fundText = isCompany ? '🏢 Quỹ Cty (VAT)' : '👤 Quỹ Cá Nhân';
+                    return `
+                    <tr class="border-b hover:bg-rose-50/40">
+                        <td class="p-2.5 font-mono font-bold text-slate-700">${escapeHtml(p.code)}</td>
+                        <td class="p-2.5">${escapeHtml(p.supplier_name || 'NCC Mặc định')}</td>
+                        <td class="p-2.5 text-right font-mono font-bold">${formatMoney(p.total_amount || 0)}</td>
+                        <td class="p-2.5">${fundText}</td>
+                        <td class="p-2.5">${escapeHtml(p.cancelled_by || '—')}</td>
+                        <td class="p-2.5 font-mono text-slate-500">${escapeHtml(p.cancelled_at || '—')}</td>
+                        <td class="p-2.5 text-slate-600">${escapeHtml(p.cancel_reason || '—')}</td>
+                        <td class="p-2.5 text-center">
+                            <button type="button" onclick="openReceiveModal('${escapeHtml(p.code)}', true)" class="px-2.5 py-1 bg-slate-600 hover:bg-slate-700 text-white rounded-lg text-xs font-bold shadow-2xs transition">
+                                <i class="ph ph-eye"></i> Xem
+                            </button>
+                        </td>
+                    </tr>`;
+                }).join('');
+            } catch (e) {
+                console.error('loadCancelledPurchasesHistory err:', e);
+                tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-rose-400 font-medium">Lỗi tải lịch sử phiếu nhập đã hủy</td></tr>';
             }
         }
 
@@ -1811,28 +1873,51 @@
         window.saveQuickAssignSupplierItems = saveQuickAssignSupplierItems;
 
         let currentPayingPurchaseCode = null;
+        let currentPayingPurchaseAccounts = [];
+
+        function syncPayPurchaseFundFromAccount() {
+            const accSel = document.getElementById('pay-po-account');
+            const fundHidden = document.getElementById('pay-po-fund');
+            const fundBadge = document.getElementById('pay-po-fund-badge');
+            if (!accSel || !fundHidden) return;
+            const accId = parseInt(accSel.value) || null;
+            const acc = currentPayingPurchaseAccounts.find(a => a.id === accId);
+            const ownerType = (acc && acc.owner_type === 'COMPANY') ? 'COMPANY' : 'PERSONAL';
+            fundHidden.value = ownerType;
+            if (fundBadge) {
+                fundBadge.textContent = ownerType === 'COMPANY' ? '🏢 Công Ty (Có VAT)' : '👤 Cá Nhân (Không VAT)';
+            }
+        }
 
         function openPayPurchaseModal(code, currentDebt, fundSource = 'PERSONAL') {
             currentPayingPurchaseCode = code;
             const codeEl = document.getElementById('pay-po-code');
             const debtEl = document.getElementById('pay-po-debt');
             const amtInput = document.getElementById('pay-po-amount');
-            const fundSelect = document.getElementById('pay-po-fund');
+            const fundHidden = document.getElementById('pay-po-fund');
             const noteInput = document.getElementById('pay-po-note');
 
             if (codeEl) codeEl.textContent = code;
             if (debtEl) debtEl.textContent = formatMoney(currentDebt);
             if (amtInput) amtInput.value = currentDebt;
-            if (fundSelect) fundSelect.value = fundSource;
+            if (fundHidden) fundHidden.value = fundSource;
             if (noteInput) noteInput.value = `Chi thanh toán tiền phiếu nhập ${code}`;
             const accSel = document.getElementById('pay-po-account');
             if (accSel && window.PayAcc) {
                 PayAcc.load().then(list => {
-                    accSel.innerHTML = '<option value="">-- Tự chọn theo nguồn tiền --</option>' + list
-                        .filter(a => a.account_type !== 'pos_card')
+                    currentPayingPurchaseAccounts = list.filter(a => a.account_type !== 'pos_card');
+                    accSel.innerHTML = '<option value="">-- Tự chọn theo nguồn tiền --</option>' + currentPayingPurchaseAccounts
                         .map(a => `<option value="${a.id}">${a.name} (${a.owner_type === 'COMPANY' ? 'Cty' : 'Cá nhân'})${a.account_type === 'cash' ? ' - Tiền mặt' : (a.account_number ? ' - ' + a.account_number : '')}</option>`).join('');
                     const last = localStorage.getItem('pos_last_pay_acc_purchase');
-                    if (last && list.some(a => String(a.id) === last)) accSel.value = last;
+                    const preferred = currentPayingPurchaseAccounts.find(a => String(a.id) === last && a.owner_type === fundSource)
+                        || currentPayingPurchaseAccounts.find(a => a.owner_type === fundSource);
+                    if (preferred) accSel.value = String(preferred.id);
+                    else if (last && currentPayingPurchaseAccounts.some(a => String(a.id) === last)) accSel.value = last;
+                    syncPayPurchaseFundFromAccount();
+                    if (!accSel.dataset.fundSyncBound) {
+                        accSel.dataset.fundSyncBound = '1';
+                        accSel.addEventListener('change', syncPayPurchaseFundFromAccount);
+                    }
                 });
             }
 
@@ -1850,7 +1935,7 @@
         async function submitPayPurchaseDebt() {
             if (!currentPayingPurchaseCode) return;
             const amtInput = document.getElementById('pay-po-amount');
-            const fundSelect = document.getElementById('pay-po-fund');
+            const fundHidden = document.getElementById('pay-po-fund');
             const noteInput = document.getElementById('pay-po-note');
 
             const amount = parseFloat(amtInput?.value) || 0;
@@ -1866,7 +1951,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         amount: amount,
-                        fund_source: fundSelect?.value || 'PERSONAL',
+                        fund_source: fundHidden?.value || 'PERSONAL',
                         account_id: parseInt(document.getElementById('pay-po-account')?.value) || null,
                         note: (noteInput?.value || '').trim()
                     })

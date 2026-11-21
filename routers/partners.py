@@ -819,6 +819,8 @@ def get_contact(contact_id: int):
     data = dict(row)
     
     if data.get("type") == "supplier":
+        # Phân Quỹ Cty/Cá Nhân theo đúng fund_source đã chọn lúc tạo/trả phiếu
+        # (KHÔNG suy luận theo VAT — xem pos-purchase-order-workflow §4a2 / brainstorming 2026-11-21)
         cur.execute("""
             SELECT 
                (
@@ -826,12 +828,12 @@ def get_contact(contact_id: int):
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
                        WHERE p.supplier_id = ? AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND (p.vat_rate > 0 OR p.vat_amount > 0)
+                         AND p.fund_source = 'COMPANY'
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
                        WHERE o.partner_id = ? AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND (o.vat_percent > 0 OR o.fund_source = 'COMPANY')
+                         AND o.fund_source = 'COMPANY'
                    ), 0)
                ) as calc_debt_company,
                (
@@ -839,12 +841,12 @@ def get_contact(contact_id: int):
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
                        WHERE p.supplier_id = ? AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND (p.vat_rate = 0 OR p.vat_rate IS NULL) AND (p.vat_amount = 0 OR p.vat_amount IS NULL)
+                         AND (p.fund_source != 'COMPANY' OR p.fund_source IS NULL)
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
                        WHERE o.partner_id = ? AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND (o.vat_percent = 0 OR o.vat_percent IS NULL) AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
+                         AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
                    ), 0)
                ) as calc_debt_personal
         """, (data.get("initial_debt_company") or 0, contact_id, contact_id, data.get("initial_debt_personal") or 0, contact_id, contact_id))
@@ -865,9 +867,16 @@ def get_contact(contact_id: int):
     # Lấy lịch sử giao dịch liên quan
     if data["type"] == "customer":
         cur.execute("SELECT code, created_at, total_amount, paid_amount, (total_amount - paid_amount) as debt, note FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 20", (contact_id,))
+        data["history"] = [dict(r) for r in cur.fetchall()]
     else:
+        # NCC: gộp cả phiếu nhập (purchases) VÀ đơn gia công OEM, sort chung theo ngày
         cur.execute("SELECT code, created_at, total_amount, paid_amount, debt_amount as debt, status, note FROM purchases WHERE supplier_id = ? ORDER BY id DESC LIMIT 20", (contact_id,))
-    data["history"] = [dict(r) for r in cur.fetchall()]
+        po_hist = [dict(r, order_type="PO") for r in cur.fetchall()]
+        cur.execute("SELECT code, created_at, total_final_amount as total_amount, deposit_amount as paid_amount, remaining_payment as debt, status, NULL as note FROM oem_orders WHERE partner_id = ? ORDER BY id DESC LIMIT 20", (contact_id,))
+        oem_hist = [dict(r, order_type="OEM") for r in cur.fetchall()]
+        merged_hist = po_hist + oem_hist
+        merged_hist.sort(key=lambda r: r["created_at"] or "", reverse=True)
+        data["history"] = merged_hist[:20]
     
     # Lấy lịch sử thu/chi quỹ liên quan
     cur.execute("SELECT code, type, category, amount, note, created_at FROM cashbook WHERE contact_id = ? ORDER BY id DESC LIMIT 20", (contact_id,))

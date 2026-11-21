@@ -55,6 +55,10 @@ def get_supplier_items(supplier_id: int):
     conn = get_db()
     cur = conn.cursor()
     # Lấy danh sách sản phẩm/nguyên liệu cung cấp bởi supplier_id (DISTINCT)
+    # Giá gợi ý PHẢI là giá TRƯỚC THUẾ: products.cost_price / price_history.purchase_price
+    # lưu giá vốn kho ĐÃ GỘP VAT của lần nhận hàng gần nhất (xem receive_purchase — "Phương án B").
+    # Nếu gợi ý thẳng giá đó vào form tạo phiếu mới (vốn cộng VAT lên trên), VAT sẽ bị tính dồn 2 lần
+    # mỗi vòng nhập hàng. Tách ngược VAT ra bằng đúng vat_rate đã ghi kèm giá đó.
     cur.execute('''
     SELECT DISTINCT si.item_type,
            CASE 
@@ -74,8 +78,14 @@ def get_supplier_items(supplier_id: int):
                ELSE i.unit 
            END as unit,
            CASE 
-               WHEN si.item_type = 'product' THEN p.cost_price 
-               ELSE COALESCE(NULLIF(si.default_cost, 0), (SELECT purchase_price FROM price_history ph WHERE ph.ingredient_id = i.id ORDER BY ph.effective_date DESC, ph.id DESC LIMIT 1), 0.0)
+               WHEN si.item_type = 'product' THEN
+                   p.cost_price / (1.0 + COALESCE(p.vat_rate, 0.0) / 100.0)
+               ELSE
+                   COALESCE(NULLIF(si.default_cost, 0), (
+                       SELECT ph.purchase_price / (1.0 + COALESCE(ph.vat_rate, 0.0) / 100.0)
+                       FROM price_history ph WHERE ph.ingredient_id = i.id
+                       ORDER BY ph.effective_date DESC, ph.id DESC LIMIT 1
+                   ), 0.0)
            END as cost_price
     FROM supplier_items si
     LEFT JOIN products p ON si.item_type = 'product' AND si.product_id = p.id
@@ -695,9 +705,9 @@ def receive_purchase(code: str, req: Optional[PurchaseReceiveRequest] = None, us
                 balance_after = bal_row["quantity"] if bal_row else base_qty
 
                 cur.execute('''
-                INSERT INTO price_history (ingredient_id, supplier_id, purchase_price, note)
-                VALUES (?, ?, ?, ?)
-                ''', (ing_id, p["supplier_id"], base_cost, f"Nhận hàng thực tế phiếu {code}{unit_note}"))
+                INSERT INTO price_history (ingredient_id, supplier_id, purchase_price, vat_rate, note)
+                VALUES (?, ?, ?, ?, ?)
+                ''', (ing_id, p["supplier_id"], base_cost, item_vat_rate, f"Nhận hàng thực tế phiếu {code}{unit_note}"))
 
                 cur.execute('''
                 INSERT INTO inventory_logs (ingredient_id, warehouse_id, change_type, quantity, balance_after, supplier_id, note)

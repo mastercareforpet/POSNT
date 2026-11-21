@@ -1177,6 +1177,7 @@ def init_db():
         ingredient_id INTEGER NOT NULL,
         supplier_id INTEGER,
         purchase_price REAL NOT NULL,
+        vat_rate REAL DEFAULT 0.0,
         effective_date DATETIME DEFAULT CURRENT_TIMESTAMP,
         note TEXT,
         FOREIGN KEY (ingredient_id) REFERENCES ingredients(id) ON DELETE CASCADE,
@@ -2605,6 +2606,7 @@ def init_db():
         "ALTER TABLE oem_order_items ADD COLUMN vat_amount REAL DEFAULT 0.0",
         "ALTER TABLE oem_orders ADD COLUMN vat_amount REAL DEFAULT 0.0",
         "ALTER TABLE products ADD COLUMN requires_bom INTEGER DEFAULT NULL",
+        "ALTER TABLE price_history ADD COLUMN vat_rate REAL DEFAULT 0.0",
     ]:
         try:
             cur.execute(_col)

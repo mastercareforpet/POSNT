@@ -5961,6 +5961,7 @@
                     'modal-cfd-debt-plan',
                     'modal-cfd-supplier-orders',
                     'modal-create-cashbook',
+                    'modal-create-expense-request',
                     'modal-cash-counter',
                     // Kho bãi & Khác
                     'modal-product',

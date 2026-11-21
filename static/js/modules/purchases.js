@@ -201,16 +201,19 @@
                 });
             } else {
                 // Fallback nếu NCC chưa có danh mục ràng buộc
+                // Giá gợi ý phải TRƯỚC thuế: latest_cost/cost_price từ API chung đang gộp VAT (Phương án B
+                // giá vốn kho) — tách ngược VAT ra bằng đúng vat_rate của item trước khi gợi ý vào form.
                 (costIngredients || []).filter(i => i.type !== 'SERVICE').forEach(ing => {
                     const searchText = `${ing.name} ${ing.code || ''} ${ing.unit || ''} nl nguyen lieu`;
                     if (fuzzyMatch(val, searchText)) {
+                        const ingVatRate = (ing.vat_rate !== undefined && ing.vat_rate !== null) ? parseFloat(ing.vat_rate) : 0;
                         matches.push({
                             type: 'ingredient',
                             id: ing.id,
                             name: ing.name,
                             code: ing.code || '',
                             unit: ing.unit || 'đv',
-                            cost: ing.latest_cost || 0,
+                            cost: (ing.latest_cost || 0) / (1 + ingVatRate / 100),
                             stock: ing.total_stock || 0
                         });
                     }
@@ -218,13 +221,14 @@
                 (allProducts || []).filter(p => p.type !== 'service').forEach(prod => {
                     const searchText = `${prod.name} ${prod.code || ''} ${prod.unit || ''} sp san pham`;
                     if (fuzzyMatch(val, searchText)) {
+                        const prodVatRate = (prod.vat_rate !== undefined && prod.vat_rate !== null) ? parseFloat(prod.vat_rate) : 0;
                         matches.push({
                             type: 'product',
                             id: prod.id,
                             name: prod.name,
                             code: prod.code || '',
                             unit: prod.unit || 'cái',
-                            cost: prod.cost_price || 0,
+                            cost: (prod.cost_price || 0) / (1 + prodVatRate / 100),
                             stock: prod.stock || 0
                         });
                     }
@@ -275,6 +279,9 @@
                     if (existing) {
                         existing.quantity = (parseFloat(existing.quantity) || 0) + 1;
                     } else {
+                        // Giá trước thuế: latest_cost là giá vốn kho ĐÃ GỘP VAT (Phương án B), tách ngược ra
+                        // để tránh VAT bị cộng dồn 2 lần khi dòng hàng tự tính VAT lên trên giá nhập.
+                        const ingVatRate = (ing.vat_rate !== undefined && ing.vat_rate !== null) ? parseFloat(ing.vat_rate) : 0;
                         purchaseCart.push({
                             item_type: 'ingredient',
                             ingredient_id: ing.id,
@@ -285,8 +292,8 @@
                             unit_ratio: 1,
                             units: ing.units || [],
                             quantity: '',
-                            cost_price: ing.latest_cost || 0,
-                            vat_rate: ing.vat_rate !== undefined && ing.vat_rate !== null ? ing.vat_rate : 0
+                            cost_price: (ing.latest_cost || 0) / (1 + ingVatRate / 100),
+                            vat_rate: ingVatRate
                         });
                     }
                 }
@@ -297,6 +304,7 @@
                     if (existing) {
                         existing.quantity = (parseFloat(existing.quantity) || 0) + 1;
                     } else {
+                        const prodVatRate = (prod.vat_rate !== undefined && prod.vat_rate !== null) ? parseFloat(prod.vat_rate) : 0;
                         purchaseCart.push({
                             item_type: 'product',
                             ingredient_id: null,
@@ -307,8 +315,8 @@
                             unit_ratio: 1,
                             units: prod.units || [],
                             quantity: '',
-                            cost_price: prod.cost_price || 0,
-                            vat_rate: prod.vat_rate !== undefined && prod.vat_rate !== null ? prod.vat_rate : 0
+                            cost_price: (prod.cost_price || 0) / (1 + prodVatRate / 100),
+                            vat_rate: prodVatRate
                         });
                     }
                 }

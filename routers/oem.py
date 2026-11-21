@@ -1073,7 +1073,7 @@ def get_cashflow_forecast(days: int = 30):
             p.id,
             p.code,
             COALESCE(p.expected_date, p.created_at) as expected_delivery_date,
-            CASE WHEN p.fund_source = 'COMPANY' OR p.vat_rate > 0 THEN 'COMPANY' ELSE 'PERSONAL' END as fund_source,
+            CASE WHEN p.fund_source = 'COMPANY' THEN 'COMPANY' ELSE 'PERSONAL' END as fund_source,
             (p.total_amount - COALESCE(p.paid_amount, 0)) as amount,
             c.name as partner_name,
             'PURCHASE' as order_type,
@@ -1186,26 +1186,26 @@ def list_debt_suppliers():
             (SELECT COUNT(*) FROM purchases p WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled') as po_debt_count,
             (SELECT COUNT(*) FROM oem_orders o WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED') as oem_debt_count,
             
-            -- Nợ Có Thuế (Quỹ Cty: PO có vat_rate>0 hoặc vat_amount>0, OEM có vat_percent>0 hoặc fund_source='COMPANY')
+            -- Nợ Quỹ Cty: theo đúng fund_source đã chọn lúc tạo/trả phiếu (KHÔNG suy luận theo VAT)
             COALESCE((
                 SELECT SUM(p.debt_amount) 
                 FROM purchases p 
-                WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled' AND (p.vat_rate > 0 OR p.vat_amount > 0)
+                WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled' AND p.fund_source = 'COMPANY'
             ), 0) + COALESCE((
                 SELECT SUM(o.remaining_payment) 
                 FROM oem_orders o 
-                WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED' AND (o.vat_percent > 0 OR o.fund_source = 'COMPANY')
+                WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED' AND o.fund_source = 'COMPANY'
             ), 0) as debt_company,
             
-            -- Nợ Không Thuế (Quỹ Cá Nhân: PO không vat, OEM không vat)
+            -- Nợ Quỹ Cá Nhân: theo đúng fund_source đã chọn
             COALESCE((
                 SELECT SUM(p.debt_amount) 
                 FROM purchases p 
-                WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled' AND (p.vat_rate = 0 OR p.vat_rate IS NULL) AND (p.vat_amount = 0 OR p.vat_amount IS NULL)
+                WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled' AND (p.fund_source != 'COMPANY' OR p.fund_source IS NULL)
             ), 0) + COALESCE((
                 SELECT SUM(o.remaining_payment) 
                 FROM oem_orders o 
-                WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED' AND (o.vat_percent = 0 OR o.vat_percent IS NULL) AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
+                WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED' AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
             ), 0) as debt_personal
         FROM contacts c
         LEFT JOIN warehouses w ON w.supplier_id = c.id
@@ -1251,7 +1251,7 @@ def list_supplier_debt_orders(supplier_id: int):
         SELECT 
             p.id, p.code, p.created_at, p.total_amount, p.paid_amount, p.debt_amount, p.status, 
             'PURCHASE' as order_type,
-            p.vat_rate, p.vat_amount,
+            p.vat_rate, p.vat_amount, p.fund_source,
             CASE WHEN (p.vat_rate > 0 OR p.vat_amount > 0) THEN 1 ELSE 0 END as has_vat
         FROM purchases p
         WHERE p.supplier_id = ? AND p.debt_amount > 0
@@ -1265,7 +1265,7 @@ def list_supplier_debt_orders(supplier_id: int):
             o.id, o.code, o.created_at, o.total_final_amount as total_amount, o.deposit_amount as paid_amount, 
             o.remaining_payment as debt_amount, o.status, 
             'OEM' as order_type,
-            o.vat_percent as vat_rate, 0 as vat_amount,
+            o.vat_percent as vat_rate, 0 as vat_amount, o.fund_source,
             CASE WHEN (o.vat_percent > 0 OR o.fund_source = 'COMPANY') THEN 1 ELSE 0 END as has_vat
         FROM oem_orders o
         WHERE o.partner_id = ? AND o.remaining_payment > 0
@@ -1276,7 +1276,10 @@ def list_supplier_debt_orders(supplier_id: int):
     
     all_orders = po_orders + oem_orders
     for o in all_orders:
-        o["fund_source_required"] = "COMPANY" if o["has_vat"] else "PERSONAL"
+        # Quỹ bắt buộc = đúng fund_source đã chọn lúc tạo đơn (KHÔNG suy luận theo VAT).
+        # Vẫn gắn cờ cảnh báo (không chặn) khi có VAT mà fund_source lại là PERSONAL.
+        o["fund_source_required"] = o.get("fund_source") or "PERSONAL"
+        o["vat_fund_mismatch_warning"] = bool(o["has_vat"] and o["fund_source_required"] != "COMPANY")
     return all_orders
 
 @router.post("/api/cashflow-debts/pay-supplier")
@@ -1296,7 +1299,7 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         cur.execute("""
             SELECT id, code, debt_amount, paid_amount, 'PO' as order_type
             FROM purchases 
-            WHERE supplier_id = ? AND debt_amount > 0 AND (vat_rate > 0 OR vat_amount > 0)
+            WHERE supplier_id = ? AND debt_amount > 0 AND fund_source = 'COMPANY'
             ORDER BY id ASC
         """, (req.supplier_id,))
         pos = [dict(r) for r in cur.fetchall()]
@@ -1304,16 +1307,16 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         cur.execute("""
             SELECT id, code, remaining_payment as debt_amount, deposit_amount as paid_amount, 'OEM' as order_type
             FROM oem_orders
-            WHERE partner_id = ? AND remaining_payment > 0 AND (vat_percent > 0 OR fund_source = 'COMPANY')
+            WHERE partner_id = ? AND remaining_payment > 0 AND fund_source = 'COMPANY'
             ORDER BY id ASC
         """, (req.supplier_id,))
         oems = [dict(r) for r in cur.fetchall()]
-        fund_label = "Quỹ Công Ty (Hóa đơn có VAT)"
+        fund_label = "Quỹ Công Ty"
     else:
         cur.execute("""
             SELECT id, code, debt_amount, paid_amount, 'PO' as order_type
             FROM purchases 
-            WHERE supplier_id = ? AND debt_amount > 0 AND (vat_rate = 0 OR vat_rate IS NULL) AND (vat_amount = 0 OR vat_amount IS NULL)
+            WHERE supplier_id = ? AND debt_amount > 0 AND (fund_source != 'COMPANY' OR fund_source IS NULL)
             ORDER BY id ASC
         """, (req.supplier_id,))
         pos = [dict(r) for r in cur.fetchall()]
@@ -1321,11 +1324,11 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         cur.execute("""
             SELECT id, code, remaining_payment as debt_amount, deposit_amount as paid_amount, 'OEM' as order_type
             FROM oem_orders
-            WHERE partner_id = ? AND remaining_payment > 0 AND (vat_percent = 0 OR vat_percent IS NULL) AND (fund_source != 'COMPANY' OR fund_source IS NULL)
+            WHERE partner_id = ? AND remaining_payment > 0 AND (fund_source != 'COMPANY' OR fund_source IS NULL)
             ORDER BY id ASC
         """, (req.supplier_id,))
         oems = [dict(r) for r in cur.fetchall()]
-        fund_label = "Quỹ Cá Nhân (Đơn không VAT)"
+        fund_label = "Quỹ Cá Nhân"
         
     target_orders = pos + oems
     total_basket_debt = sum(o["debt_amount"] for o in target_orders)
@@ -1451,13 +1454,10 @@ def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any
         conn.close()
         raise HTTPException(status_code=400, detail="Loại đơn không hợp lệ")
         
-    if has_vat and req.fund_source != "COMPANY":
-        conn.close()
-        raise HTTPException(status_code=400, detail=f"Đơn hàng {order_code} có hóa đơn VAT, bắt buộc phải thanh toán bằng Quỹ Công Ty!")
-    if not has_vat and req.fund_source != "PERSONAL":
-        conn.close()
-        raise HTTPException(status_code=400, detail=f"Đơn hàng {order_code} không có thuế VAT, bắt buộc thanh toán bằng Quỹ Cá Nhân!")
-        
+    # Cảnh báo (không chặn cứng) khi có VAT mà chọn quỹ không khớp — theo quyết định của anh:
+    # cho chọn Quỹ tự do, chỉ nhắc nếu có VAT mà trả bằng Cá Nhân.
+    vat_fund_mismatch_warning = bool(has_vat and req.fund_source != "COMPANY")
+
     if req.amount > order_debt + 1.0:
         conn.close()
         raise HTTPException(status_code=400, detail=f"Số tiền thanh toán vượt quá nợ còn lại của đơn ({order_debt:,.0f} đ)")
@@ -1507,7 +1507,10 @@ def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any
         acc_id = row_acc[0] if row_acc else None
         
     user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
-    ref_type = 'purchase' if req.order_type.upper() in ("PO", "PURCHASE") else f"order_{req.order_type.lower()}"
+    # ref_type phải khớp đúng với giá trị cashbook.py kiểm tra khi hoàn tác (delete_cashbook_voucher):
+    # 'purchase' cho PO, 'oem_order' cho OEM — KHÔNG dùng 'order_oem' (lệch tên khiến xóa phiếu chi
+    # không hoàn đúng nợ về đơn OEM, xem brainstorming 2026-11-21).
+    ref_type = 'purchase' if req.order_type.upper() in ("PO", "PURCHASE") else 'oem_order'
     if req.payment_date:
         cb_created_at = req.payment_date if " " in req.payment_date else f"{req.payment_date} 12:00:00"
         cur.execute("""
@@ -1526,7 +1529,10 @@ def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any
         "success": True,
         "allocated_amount": alloc,
         "remaining_order_debt": new_debt,
-        "message": f"Đã thanh toán {alloc:,.0f} đ cho đơn {order_code} ({fund_text})"
+        "vat_fund_mismatch_warning": vat_fund_mismatch_warning,
+        "message": f"Đã thanh toán {alloc:,.0f} đ cho đơn {order_code} ({fund_text})" + (
+            f" — Cảnh báo: đơn có VAT nhưng đang trả bằng Quỹ Cá Nhân" if vat_fund_mismatch_warning else ""
+        )
     }
 
 class CreateDebtPlanRequest(BaseModel):

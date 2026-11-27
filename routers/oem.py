@@ -383,7 +383,7 @@ def create_oem_order(req: OEMOrderCreate, user=Depends(require_permission("oem.m
         total_vat_amount = 0.0
         item_vat_data = []
         for it in req.items:
-            item_vat_rate = it.vat_rate if getattr(it, "vat_rate", None) is not None else (req.vat_percent or 8.0)
+            item_vat_rate = it.vat_rate if getattr(it, "vat_rate", None) is not None else (req.vat_percent or 0.0)
             item_raw = it.ordered_qty * it.unit_price
             item_vat = round(item_raw * (item_vat_rate / 100.0), 2)
             total_vat_amount += item_vat
@@ -497,7 +497,7 @@ def update_oem_order(order_id: int, req: OEMOrderUpdate, user=Depends(require_pe
         total_vat_amount = 0.0
         item_vat_data = []
         for it in req.items:
-            item_vat_rate = it.vat_rate if getattr(it, "vat_rate", None) is not None else (req.vat_percent or 8.0)
+            item_vat_rate = it.vat_rate if getattr(it, "vat_rate", None) is not None else (req.vat_percent or 0.0)
             item_raw = it.ordered_qty * it.unit_price
             item_vat = round(item_raw * (item_vat_rate / 100.0), 2)
             total_vat_amount += item_vat
@@ -792,7 +792,7 @@ def receive_oem_order(order_id: int, req: OEMOrderReceive, user=Depends(require_
         for it in items:
             item_raw = it["received_qty"] * it["unit_price"]
             total_raw += item_raw
-            item_vat_rate = it["vat_rate"] if ("vat_rate" in it and it["vat_rate"] is not None) else (order["vat_percent"] or 8.0)
+            item_vat_rate = it["vat_rate"] if ("vat_rate" in it and it["vat_rate"] is not None) else (order["vat_percent"] or 0.0)
             item_vat_amt = round(item_raw * (item_vat_rate / 100.0), 2)
             total_vat += item_vat_amt
             cur.execute("UPDATE oem_order_items SET vat_rate = ?, vat_amount = ? WHERE id = ?", (item_vat_rate, item_vat_amt, it["id"]))
@@ -810,7 +810,7 @@ def receive_oem_order(order_id: int, req: OEMOrderReceive, user=Depends(require_
             if rec_qty <= 0:
                 continue
                 
-            item_vat_rate = it["vat_rate"] if ("vat_rate" in it and it["vat_rate"] is not None) else (order["vat_percent"] or 8.0)
+            item_vat_rate = it["vat_rate"] if ("vat_rate" in it and it["vat_rate"] is not None) else (order["vat_percent"] or 0.0)
             item_vat_factor = 1.0 + (item_vat_rate / 100.0)
             # Phương án B: Giá vốn tính gộp thuế
             net_proc_cost = it["unit_price"] * discount_factor * item_vat_factor
@@ -1358,6 +1358,10 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
 
     allocated_po_codes = []
     single_po_id = None
+    # Ghi lại breakdown từng đơn/nợ đầu kỳ bị cấn trừ trong phiếu gộp này, để xóa phiếu
+    # sau này hoàn đúng về từng đơn thay vì đổ hết vào initial_debt_* (bug T&D Diamond,
+    # xem brainstorming 2026-11-26).
+    allocations = []  # list of (order_type, order_id, amount) - order_type: PURCHASE|OEM|INITIAL_DEBT
     for o in target_orders:
         if rem <= 0:
             break
@@ -1365,14 +1369,16 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         if (o["debt_amount"] - alloc) <= 1.0:
             alloc = o["debt_amount"]
         rem -= alloc
-        if alloc > 0 and o["order_type"] == "PO":
+        if alloc <= 0:
+            continue
+        if o["order_type"] == "PO":
             allocated_po_codes.append(o["code"])
             single_po_id = o["id"] if len(allocated_po_codes) == 1 else None
-        if o["order_type"] == "PO":
             new_po_debt = max(0.0, o["debt_amount"] - alloc)
             if new_po_debt <= 1.0:
                 new_po_debt = 0.0
             cur.execute("UPDATE purchases SET debt_amount = ?, paid_amount = paid_amount + ? WHERE id = ?", (new_po_debt, alloc, o["id"]))
+            allocations.append(("PURCHASE", o["id"], alloc))
         else:
             new_remaining = max(0.0, o["debt_amount"] - alloc)
             if new_remaining <= 1.0:
@@ -1380,6 +1386,7 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
             new_deposit = o["paid_amount"] + alloc
             payment_status = "PAID" if new_remaining <= 0 else "PARTIAL"
             cur.execute("UPDATE oem_orders SET remaining_payment = ?, deposit_amount = ?, payment_status = ? WHERE id = ?", (new_remaining, new_deposit, payment_status, o["id"]))
+            allocations.append(("OEM", o["id"], alloc))
             
     # Nếu còn dư tiền thanh toán sau khi trừ đơn -> trừ tiếp vào nợ đầu kỳ
     if rem > 0:
@@ -1387,14 +1394,27 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
             cur.execute("UPDATE contacts SET initial_debt_company = CASE WHEN (initial_debt_company - ?) <= 1.0 THEN 0.0 ELSE MAX(0.0, initial_debt_company - ?) END WHERE id = ?", (rem, rem, req.supplier_id))
         else:
             cur.execute("UPDATE contacts SET initial_debt_personal = CASE WHEN (initial_debt_personal - ?) <= 1.0 THEN 0.0 ELSE MAX(0.0, initial_debt_personal - ?) END WHERE id = ?", (rem, rem, req.supplier_id))
+        allocations.append(("INITIAL_DEBT", None, rem))
 
     cur.execute("UPDATE contacts SET debt = CASE WHEN (debt - ?) <= 1.0 THEN 0.0 ELSE MAX(0.0, debt - ?) END WHERE id = ?", (req.amount, req.amount, req.supplier_id))
     
     cb_code = generate_cashbook_code(cur, "PC-NH")
     po_desc = f" (cấn trừ {', '.join(allocated_po_codes)})" if allocated_po_codes else ""
     note = req.note or f"Thanh toán nợ cho {supp['name']} ({fund_label}){po_desc}"
-    ref_type = 'purchase' if len(allocated_po_codes) == 1 and single_po_id else 'supplier_debt'
-    ref_id = single_po_id if len(allocated_po_codes) == 1 and single_po_id else None
+    # Khi phiếu chỉ cấn trừ đúng 1 đơn (PO hoặc OEM), vẫn gắn ref_type/ref_id đúng đơn đó
+    # như cũ để tương thích ngược; khi gộp nhiều đơn hoặc có cả nợ đầu kỳ, ref_type vẫn là
+    # 'supplier_debt' nhưng breakdown đầy đủ đã lưu ở cashbook_allocations để xóa phiếu
+    # hoàn đúng từng phần.
+    single_oem_alloc = [a for a in allocations if a[0] == "OEM"]
+    if len(allocated_po_codes) == 1 and single_po_id and len(allocations) == 1:
+        ref_type = 'purchase'
+        ref_id = single_po_id
+    elif len(single_oem_alloc) == 1 and len(allocations) == 1:
+        ref_type = 'oem_order'
+        ref_id = single_oem_alloc[0][1]
+    else:
+        ref_type = 'supplier_debt'
+        ref_id = None
     acc_id = req.account_id
     if not acc_id:
         cur.execute("SELECT id FROM payment_accounts WHERE owner_type = ? AND is_active = 1 ORDER BY is_default DESC, id ASC LIMIT 1", (req.fund_source,))
@@ -1413,6 +1433,15 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
             INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, fund_source, note, account_id, created_by)
             VALUES (?, 'out', 'Chi trả nợ NCC', ?, ?, ?, ?, ?, ?, ?, ?)
         """, (cb_code, req.amount, req.supplier_id, ref_type, ref_id, req.fund_source, note, acc_id, user_name))
+
+    new_cashbook_id = cur.lastrowid
+    for alloc_type, alloc_order_id, alloc_amount in allocations:
+        if alloc_amount <= 0:
+            continue
+        cur.execute(
+            "INSERT INTO cashbook_allocations (cashbook_id, order_type, order_id, amount) VALUES (?, ?, ?, ?)",
+            (new_cashbook_id, alloc_type, alloc_order_id, alloc_amount),
+        )
     
     conn.commit()
     conn.close()

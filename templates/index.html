@@ -5658,7 +5658,7 @@
                             </div>
                             <div>
                                 <label class="block font-bold text-gray-700 mb-1">Nguồn tiền thanh toán:</label>
-                                <select id="oem-create-fund" class="border p-2 rounded w-full font-bold text-blue-700 bg-white">
+                                <select id="oem-create-fund" onchange="onOEMFundChange()" class="border p-2 rounded w-full font-bold text-blue-700 bg-white">
                                     <option value="COMPANY">Quỹ Công Ty (VAT / Bank Cty)</option>
                                     <option value="PERSONAL">Quỹ Cá Nhân (Tiền mặt / Cá nhân)</option>
                                 </select>
@@ -5680,7 +5680,7 @@
                             </div>
                             <div>
                                 <label class="block font-bold text-gray-700 mb-1">Thuế VAT (%):</label>
-                                <input id="oem-create-vat" type="number" step="any" min="0" max="100" value="8" oninput="recalcCreateOEMMath()" class="border p-2 rounded w-full font-bold text-rose-600">
+                                <input id="oem-create-vat" type="number" step="any" min="0" max="100" value="0" oninput="recalcCreateOEMMath()" class="border p-2 rounded w-full font-bold text-rose-600">
                             </div>
                             <div>
                                 <label class="block font-bold text-gray-700 mb-1">Ghi chú đơn:</label>

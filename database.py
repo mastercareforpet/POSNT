@@ -1690,6 +1690,20 @@ def init_db():
     cur.execute("CREATE INDEX IF NOT EXISTS idx_cashbook_created_at ON cashbook(created_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_cashbook_ref ON cashbook(ref_type, ref_id)")
 
+    # 8a2. Breakdown phan bo khi 1 phieu chi tra no gop cho nhieu don (pay-supplier):
+    # luu lai moi don (PURCHASE/OEM) hoac no dau ky (INITIAL_DEBT) da bi can tru bao nhieu,
+    # de xoa phieu sau nay hoan dung ve tung don (xem brainstorming 2026-11-26 - bug T&D Diamond).
+    cur.execute('''
+    CREATE TABLE IF NOT EXISTS cashbook_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cashbook_id INTEGER NOT NULL REFERENCES cashbook(id) ON DELETE CASCADE,
+        order_type TEXT NOT NULL, -- PURCHASE | OEM | INITIAL_DEBT
+        order_id INTEGER, -- NULL khi order_type = INITIAL_DEBT
+        amount REAL NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )''')
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_cashbook_allocations_cb ON cashbook_allocations(cashbook_id)")
+
     # Tự động nạp các category đã từng dùng trong cashbook vào cashbook_categories nếu chưa có
     # (phải nằm SAU khi tạo bảng cashbook — DB trắng máy mới sẽ crash nếu đặt trước)
     cur.execute("SELECT DISTINCT category, type FROM cashbook WHERE category IS NOT NULL AND category != ''")

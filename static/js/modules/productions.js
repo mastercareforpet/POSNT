@@ -10088,6 +10088,24 @@
         let selectedOEMFactory = null;
         let editingOEMOrderId = null;
 
+        // VAT mặc định cho dòng SP mới: Quỹ Cá Nhân = 0; Quỹ Cty = theo ô "Thuế VAT (%)" của đơn (không ép 8%).
+        function getOEMDefaultItemVat(p) {
+            if (document.getElementById('oem-create-fund')?.value === 'PERSONAL') return 0;
+            const orderVat = parseFloat(document.getElementById('oem-create-vat')?.value);
+            return (!isNaN(orderVat) && orderVat >= 0) ? orderVat : 0;
+        }
+
+        // Đổi Nguồn tiền sang Quỹ Cá Nhân => đưa VAT đơn + mọi dòng về 0. Đổi lại Cty không tự điền lại.
+        function onOEMFundChange() {
+            if (document.getElementById('oem-create-fund')?.value === 'PERSONAL') {
+                const v = document.getElementById('oem-create-vat');
+                if (v) v.value = '0';
+                document.querySelectorAll('#modal-create-oem .oem-prod-vat, .oem-item-row .oem-prod-vat').forEach(i => { i.value = '0'; });
+            }
+            if (typeof recalcCreateOEMMath === 'function') recalcCreateOEMMath();
+        }
+        window.onOEMFundChange = onOEMFundChange;
+
         async function openModalCreateOEM() {
             editingOEMOrderId = null;
             // Tải danh bạ, kho và sản phẩm nếu chưa có
@@ -10477,7 +10495,7 @@
                 const tr = document.createElement('tr');
                 tr.className = 'border-b hover:bg-slate-50 oem-item-row transition';
                 const initialPrice = p.cost_price > 0 ? p.cost_price : '';
-                const itemVat = p.vat_rate !== undefined && p.vat_rate !== null ? p.vat_rate : 8;
+                const itemVat = getOEMDefaultItemVat(p);
                 tr.innerHTML = `
                     <td class="p-2.5">
                         <div class="font-bold text-slate-800 text-xs">${p.code ? '['+p.code+'] ' : ''}${p.name}</div>
@@ -10535,7 +10553,7 @@
             const qty = (item.ordered_qty !== undefined && item.ordered_qty !== null && item.ordered_qty !== '') ? item.ordered_qty : '';
             const defaultCost = p.cost_price > 0 ? p.cost_price : '';
             const price = (item.unit_price !== undefined && item.unit_price !== null && item.unit_price !== '') ? item.unit_price : defaultCost;
-            const itemVat = item.vat_rate !== undefined && item.vat_rate !== null ? item.vat_rate : (p.vat_rate !== undefined && p.vat_rate !== null ? p.vat_rate : 8);
+            const itemVat = item.vat_rate !== undefined && item.vat_rate !== null ? item.vat_rate : getOEMDefaultItemVat(p);
 
             const tr = document.createElement('tr');
             tr.className = 'border-b hover:bg-slate-50 oem-item-row transition';

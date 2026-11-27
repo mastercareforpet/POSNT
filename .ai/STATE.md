@@ -10,6 +10,16 @@
 
 ---
 
+## Phien 2026-11-27 — Bo VAT 8% mac dinh o don OEM
+
+- **Loi (anh bao):** tao don OEM, chon Quy Ca Nhan, them SP van bi tu cong VAT 8%.
+- **Nguyen nhan:** `list_factory_products` khong tra `vat_rate` -> `productions.js` roi vao fallback `: 8`; server `routers/oem.py` fallback `or 8.0`; o VAT don mac dinh 8 trong HTML.
+- **Fix:** `productions.js` them `getOEMDefaultItemVat` (Ca Nhan=0, Cty=theo o VAT don) + `onOEMFundChange` (chon Ca Nhan -> VAT don & moi dong ve 0, doi lai Cty khong tu dien); `index.html` select quy goi `onOEMFundChange()`, o VAT don mac dinh 0; `oem.py` 4 cho `or 8.0` -> `or 0.0`.
+- **Chua lam:** don cu da luu 8% (can so lieu that tu may chu); `DEFAULT 8.0` cot `oem_order_items.vat_rate` giu nguyen.
+- **Cung working tree (phien truoc, chua commit):** cashbook_allocations + pay-supplier breakdown + cf_admin `/fix-td-diamond-debt`.
+
+---
+
 ## Phien 2026-11-20 — Soft-cancel Purchases & OEM + Lich Su Da Huy + Dong bo Nguon tien/Tai khoan
 
 ## 1. Phiên Hiện Tại (2026-11-20)

@@ -531,6 +531,7 @@
                 });
 
                 data.forEach(c => {
+                    if (c.status === 'cancelled') return; // phiếu đã hủy theo đơn: không tính vào tổng
                     const amt = c.amount || 0;
                     if (c.type === 'in' || c.type === 'THU') {
                         totalIn += amt;
@@ -1989,11 +1990,12 @@
                     `;
                 }
 
+                const isCancelledVoucher = c.status === 'cancelled';
                 return `
-                    <tr onclick="openCashbookDrawer(${c.id})" class="border-b hover:bg-sky-50/60 cursor-pointer transition">
+                    <tr onclick="openCashbookDrawer(${c.id})" class="border-b hover:bg-sky-50/60 cursor-pointer transition ${isCancelledVoucher ? 'opacity-50 line-through' : ''}">
                         <td class="p-2.5">
                             <div class="font-mono text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                                <span>${c.code || '-'}</span>
+                                <span>${c.code || '-'}</span>${isCancelledVoucher ? '<span class="no-underline px-1.5 py-0.5 rounded text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200" style="text-decoration:none">Đã hủy</span>' : ''}
                                 <span class="text-xs text-sky-500 font-normal" title="Bấm dòng để xem nguồn gốc chứng từ (Drawer)">📑</span>
                             </div>
                             ${linkedBadge ? `<div class="mt-1">${linkedBadge}</div>` : ''}

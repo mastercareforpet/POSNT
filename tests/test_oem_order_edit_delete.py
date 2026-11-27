@@ -159,8 +159,19 @@ def test_oem_order_edit_and_delete_with_rollback():
     cur.execute("SELECT COUNT(*) as cnt FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ?", (order_id,))
     assert cur.fetchone()["cnt"] >= 1
 
+    # Hủy đơn phải HỦY MỀM mọi phiếu chi của đơn (status='cancelled', vẫn còn dòng để tra cứu)
+    # và đưa còn nợ về 0; không sinh phiếu thu đối ứng.
+    cur.execute("SELECT COUNT(*) AS c FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ? AND type = 'out' AND COALESCE(status,'active') != 'cancelled'", (order_id,))
+    assert cur.fetchone()["c"] == 0
+    cur.execute("SELECT COUNT(*) AS c FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ? AND type = 'out' AND status = 'cancelled' AND cancelled_at IS NOT NULL", (order_id,))
+    assert cur.fetchone()["c"] >= 1
+    cur.execute("SELECT COUNT(*) AS c FROM cashbook WHERE ref_type = 'oem_order_cancel' AND ref_id = ?", (order_id,))
+    assert cur.fetchone()["c"] == 0
+    cur.execute("SELECT remaining_payment FROM oem_orders WHERE id = ?", (order_id,))
+    assert cur.fetchone()["remaining_payment"] == 0
+
     # Cleanup test data (phải xóa order/items trước do FK RESTRICT product/ingredient)
-    cur.execute("DELETE FROM cashbook WHERE ref_type = 'oem_order' AND ref_id = ?", (order_id,))
+    cur.execute("DELETE FROM cashbook WHERE ref_type IN ('oem_order', 'oem_order_cancel') AND ref_id = ?", (order_id,))
     cur.execute("DELETE FROM oem_order_items WHERE order_id = ?", (order_id,))
     cur.execute("DELETE FROM oem_orders WHERE id = ?", (order_id,))
     cur.execute("DELETE FROM product_bom WHERE product_id = ?", (prod_id,))

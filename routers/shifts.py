@@ -67,7 +67,7 @@ def _calc_shift_summary(cur, shift_id: int):
             COALESCE(SUM(CASE WHEN (pa.account_type = 'cash' OR pa.account_type IS NULL) AND cb.type IN ('out','CHI') THEN cb.amount ELSE 0 END), 0) as cash_out
         FROM cashbook cb
         LEFT JOIN payment_accounts pa ON pa.id = cb.account_id
-        WHERE cb.shift_id = ?
+        WHERE cb.shift_id = ? AND COALESCE(cb.status, 'active') != 'cancelled'
     """, (shift_id,))
     cash_stats = dict(cur.fetchone())
 
@@ -190,8 +190,8 @@ def list_shifts(user=Depends(require_permission("shifts.approve"))):
                (SELECT name FROM staff WHERE id=s.approved_by) as approver_name,
                (SELECT COUNT(*) FROM orders o WHERE o.shift_id=s.id) as order_count,
                (SELECT COALESCE(SUM(o.final_amount),0) FROM orders o WHERE o.shift_id=s.id) as total_sales,
-               (SELECT COALESCE(SUM(CASE WHEN cb.type='in' THEN cb.amount ELSE 0 END),0) FROM cashbook cb WHERE cb.shift_id=s.id) as cash_in,
-               (SELECT COALESCE(SUM(CASE WHEN cb.type='out' THEN cb.amount ELSE 0 END),0) FROM cashbook cb WHERE cb.shift_id=s.id) as cash_out
+               (SELECT COALESCE(SUM(CASE WHEN cb.type='in' THEN cb.amount ELSE 0 END),0) FROM cashbook cb WHERE cb.shift_id=s.id AND COALESCE(cb.status, 'active') != 'cancelled') as cash_in,
+               (SELECT COALESCE(SUM(CASE WHEN cb.type='out' THEN cb.amount ELSE 0 END),0) FROM cashbook cb WHERE cb.shift_id=s.id AND COALESCE(cb.status, 'active') != 'cancelled') as cash_out
         FROM shifts s
         JOIN staff st ON st.id=s.cashier_id
         ORDER BY s.open_at DESC

@@ -752,7 +752,7 @@ def receive_purchase(code: str, req: Optional[PurchaseReceiveRequest] = None, us
 
         # Ghi sổ quỹ nếu có trả trước nhưng chưa sinh phiếu chi đủ
         if paid_amount > 0:
-            cur.execute("SELECT COALESCE(SUM(amount), 0) FROM cashbook WHERE ref_type = 'purchase' AND ref_id = ?", (purchase_id,))
+            cur.execute("SELECT COALESCE(SUM(amount), 0) FROM cashbook WHERE ref_type = 'purchase' AND ref_id = ? AND COALESCE(status, 'active') != 'cancelled'", (purchase_id,))
             already_paid_cb = cur.fetchone()[0] or 0.0
             remaining_to_pay = round(paid_amount - already_paid_cb, 2)
             if remaining_to_pay > 0:
@@ -1068,11 +1068,16 @@ def delete_purchase(code: str, req: Optional[PurchaseCancelRequest] = None, user
                 else:
                     cur.execute("UPDATE contacts SET initial_debt_company = MAX(0.0, initial_debt_company - ?) WHERE id = ?", (p["debt_amount"], p["supplier_id"]))
 
-            # Giữ lại bản ghi thu chi cashbook liên quan (không xóa, chỉ đánh dấu đã hủy)
-            cur.execute('''
-            UPDATE cashbook SET note = COALESCE(note, '') || ' (Đã hủy phiếu nhập — hoàn ứng)'
-            WHERE ref_type = 'purchase' AND ref_id = ?
-            ''', (p["id"],))
+        # Hủy MỀM mọi phiếu chi/thu của phiếu nhập (đã nhận HOẶC chờ nhận nhưng đã trả tiền/cọc):
+        # loại khỏi số dư, tổng thu chi, báo cáo ca; vẫn hiện trong sổ quỹ (gạch ngang, "Đã hủy").
+        # Phần trả nợ gộp nhiều phiếu chỉ rút đúng phần của phiếu này.
+        if p["status"] != 'draft':
+            from routers.cashbook import cancel_vouchers_for_order
+            _by = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
+            cancel_vouchers_for_order(
+                cur, "purchase", "PURCHASE", p["id"],
+                ((req.reason if req else None) or "").strip(), _by,
+            )
 
         if p["status"] == 'draft':
             # Nháp chưa có tác động tiền/kho nào -> xóa thẳng như trước, không cần giữ lịch sử

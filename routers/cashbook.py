@@ -629,7 +629,51 @@ def delete_cashbook_voucher(
         ref_type in ("supplier_debt", "purchase", "oem_order") or
         code.startswith("PC-NH")
     ):
-        if ref_type == "purchase" and ref_id and amount > 0:
+        # Phiếu trả nợ gộp (pay-supplier) lưu breakdown từng đơn/nợ đầu kỳ đã cấn trừ
+        # trong cashbook_allocations — nếu có, hoàn ĐÚNG về từng đơn thay vì đổ hết vào
+        # initial_debt_* (bug T&D Diamond, xem brainstorming 2026-11-26). Phiếu cũ tạo
+        # trước khi có bảng này (hoặc phiếu trả 1 đơn qua pay-order) không có breakdown,
+        # dùng lại logic cũ theo ref_type.
+        cur.execute(
+            "SELECT order_type, order_id, amount FROM cashbook_allocations WHERE cashbook_id = ?",
+            (voucher_id,),
+        )
+        allocations = [dict(r) for r in cur.fetchall()]
+
+        if allocations:
+            for alloc in allocations:
+                a_amount = float(alloc["amount"] or 0.0)
+                if a_amount <= 0:
+                    continue
+                if alloc["order_type"] == "PURCHASE" and alloc["order_id"]:
+                    cur.execute("""
+                        UPDATE purchases
+                        SET debt_amount = debt_amount + ?, paid_amount = MAX(0.0, paid_amount - ?)
+                        WHERE id = ?
+                    """, (a_amount, a_amount, alloc["order_id"]))
+                elif alloc["order_type"] == "OEM" and alloc["order_id"]:
+                    cur.execute("""
+                        UPDATE oem_orders
+                        SET remaining_payment = remaining_payment + ?, deposit_amount = MAX(0.0, deposit_amount - ?)
+                        WHERE id = ?
+                    """, (a_amount, a_amount, alloc["order_id"]))
+                else:  # INITIAL_DEBT
+                    if contact_id:
+                        if fund_src == "PERSONAL":
+                            cur.execute("""
+                                UPDATE contacts
+                                SET initial_debt_personal = initial_debt_personal + ?
+                                WHERE id = ?
+                            """, (a_amount, contact_id))
+                        else:
+                            cur.execute("""
+                                UPDATE contacts
+                                SET initial_debt_company = initial_debt_company + ?
+                                WHERE id = ?
+                            """, (a_amount, contact_id))
+            if contact_id and amount > 0:
+                cur.execute("UPDATE contacts SET debt = debt + ? WHERE id = ?", (amount, contact_id))
+        elif ref_type == "purchase" and ref_id and amount > 0:
             if contact_id:
                 cur.execute("UPDATE contacts SET debt = debt + ? WHERE id = ?", (amount, contact_id))
             cur.execute("""
@@ -648,7 +692,7 @@ def delete_cashbook_voucher(
             """, (amount, amount, ref_id))
 
         elif contact_id and amount > 0:
-            # ref_type == "supplier_debt" hoặc trả nợ đầu kỳ
+            # ref_type == "supplier_debt" hoặc trả nợ đầu kỳ (phiếu cũ, không có breakdown)
             if fund_src == "PERSONAL":
                 cur.execute("""
                     UPDATE contacts 

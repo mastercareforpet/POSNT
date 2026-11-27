@@ -153,3 +153,188 @@ def stats(user=Depends(_admin_auth)):
         cur.execute(f"SELECT COUNT(*) FROM {_ident(name)}")
         out[name] = cur.fetchone()[0]
     return out
+
+
+# ---------------------------------------------------------------------------
+# Va du lieu mot-lan (one-off data fix): don_oem_id=11 (OEM-20261107-001),
+# contact_id=8 (T&D Diamond) - xem brainstorming 2026-11-26.
+#
+# Bug goc: tra no gop qua POST /api/cashflow-debts/pay-supplier khong luu
+# ref_id ve dung don khi gop nhieu don/don OEM -> xoa phieu chi chi hoan tien
+# vao contacts.initial_debt_company (no "ma", khong gan don) thay vi hoan
+# dung vao oem_orders.remaining_payment cua don that. Dan den modal chi tiet
+# don hien thap hon thuc te, con tong no NCC thi dung (vi cong ca 2 nguon).
+#
+# Fix nay CHI doi lai dung cho 1 NCC/1 don anh da xac nhan (tien 45.675.000d
+# chua tung chuyen thuc, chi la phieu tao nham roi xoa):
+#   - oem_orders#11.deposit_amount   65.535.000 -> 19.860.000
+#   - oem_orders#11.remaining_payment 64.965.000 -> 110.640.000
+#   - contacts#8.initial_debt_company 45.675.000 -> 0
+# Tong no NCC (debt/total_debt) KHONG doi (van 110.640.000d) - chi don dung
+# cho, khong tao/mat tien.
+# ---------------------------------------------------------------------------
+
+_FIX_TD_DIAMOND_ORDER_ID = 11
+_FIX_TD_DIAMOND_CONTACT_ID = 8
+_FIX_TD_DIAMOND_EXPECTED = {
+    "order_deposit_amount": 65535000.0,
+    "order_remaining_payment": 64965000.0,
+    "order_total_final_amount": 130500000.0,
+    "contact_initial_debt_company": 45675000.0,
+}
+_FIX_TD_DIAMOND_TARGET = {
+    "order_deposit_amount": 19860000.0,
+    "order_remaining_payment": 110640000.0,
+    "contact_initial_debt_company": 0.0,
+}
+_FIX_TD_DIAMOND_SETTINGS_KEY = "fix_td_diamond_oem11_applied_at"
+
+
+def _read_td_diamond_state(cur) -> Dict[str, Any]:
+    cur.execute(
+        "SELECT deposit_amount, remaining_payment, total_final_amount, payment_status, partner_id, code "
+        "FROM oem_orders WHERE id = ?",
+        (_FIX_TD_DIAMOND_ORDER_ID,),
+    )
+    order = cur.fetchone()
+    cur.execute(
+        "SELECT name, initial_debt_company, debt FROM contacts WHERE id = ?",
+        (_FIX_TD_DIAMOND_CONTACT_ID,),
+    )
+    contact = cur.fetchone()
+    cur.execute(
+        "SELECT value FROM settings WHERE key = ?",
+        (_FIX_TD_DIAMOND_SETTINGS_KEY,),
+    )
+    applied = cur.fetchone()
+    return {
+        "order": dict(order) if order else None,
+        "contact": dict(contact) if contact else None,
+        "already_applied_at": applied[0] if applied else None,
+    }
+
+
+@router.get("/fix-td-diamond-debt")
+def preview_fix_td_diamond_debt(user=Depends(_admin_auth)):
+    """Xem truoc (khong ghi gi) truoc khi goi POST de ap dung fix."""
+    conn = get_db()
+    cur = conn.cursor()
+    state = _read_td_diamond_state(cur)
+    conn.close()
+
+    order = state["order"]
+    contact = state["contact"]
+    if not order or not contact:
+        return {"status": "error", "detail": "Khong tim thay don OEM#11 hoac NCC#8 - du lieu da thay doi, dung lai fix nay."}
+    if order.get("partner_id") != _FIX_TD_DIAMOND_CONTACT_ID or order.get("code") != "OEM-20261107-001":
+        return {"status": "error", "detail": f"Don #{_FIX_TD_DIAMOND_ORDER_ID} khong con khop (code/partner_id da doi) - dung lai fix nay."}
+
+    matches_expected = (
+        abs(float(order["deposit_amount"] or 0) - _FIX_TD_DIAMOND_EXPECTED["order_deposit_amount"]) < 1.0
+        and abs(float(order["remaining_payment"] or 0) - _FIX_TD_DIAMOND_EXPECTED["order_remaining_payment"]) < 1.0
+        and abs(float(contact["initial_debt_company"] or 0) - _FIX_TD_DIAMOND_EXPECTED["contact_initial_debt_company"]) < 1.0
+    )
+    return {
+        "status": "ok",
+        "current": state,
+        "matches_expected_before_state": matches_expected,
+        "will_apply": _FIX_TD_DIAMOND_TARGET,
+        "note": "Goi POST cung duong dan nay de ap dung. Chi chay duoc 1 lan (settings key khoa lai sau khi ap dung).",
+    }
+
+
+@router.post("/fix-td-diamond-debt")
+def apply_fix_td_diamond_debt(user=Depends(_admin_auth)):
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        state = _read_td_diamond_state(cur)
+        if state["already_applied_at"]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Fix nay da duoc ap dung luc {state['already_applied_at']} - khong chay lai lan 2.",
+            )
+
+        order = state["order"]
+        contact = state["contact"]
+        if not order or not contact:
+            raise HTTPException(status_code=404, detail="Khong tim thay don OEM#11 hoac NCC#8 - du lieu da thay doi, dung lai fix nay.")
+        if order.get("partner_id") != _FIX_TD_DIAMOND_CONTACT_ID or order.get("code") != "OEM-20261107-001":
+            raise HTTPException(status_code=409, detail=f"Don #{_FIX_TD_DIAMOND_ORDER_ID} khong con khop (code/partner_id da doi) - dung lai fix nay.")
+
+        cur_deposit = float(order["deposit_amount"] or 0)
+        cur_remaining = float(order["remaining_payment"] or 0)
+        cur_init_company = float(contact["initial_debt_company"] or 0)
+
+        if (
+            abs(cur_deposit - _FIX_TD_DIAMOND_EXPECTED["order_deposit_amount"]) > 1.0
+            or abs(cur_remaining - _FIX_TD_DIAMOND_EXPECTED["order_remaining_payment"]) > 1.0
+            or abs(cur_init_company - _FIX_TD_DIAMOND_EXPECTED["contact_initial_debt_company"]) > 1.0
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Du lieu hien tai khong con khop voi trang thai da ghi nhan luc phan tich bug "
+                    f"(deposit={cur_deposit}, remaining={cur_remaining}, initial_debt_company={cur_init_company}). "
+                    "Co the ai da sua truoc roi - dung lai, kiem tra thu cong."
+                ),
+            )
+
+        new_deposit = _FIX_TD_DIAMOND_TARGET["order_deposit_amount"]
+        new_remaining = _FIX_TD_DIAMOND_TARGET["order_remaining_payment"]
+        new_init_company = _FIX_TD_DIAMOND_TARGET["contact_initial_debt_company"]
+
+        # Bao toan tong: deposit+remaining phai bang total_final_amount cua don (khong tao/mat tien)
+        total_final = float(order.get("total_final_amount") or 0)
+        if abs((new_deposit + new_remaining) - total_final) > 1.0:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Kiem tra bao toan tong that bai: {new_deposit}+{new_remaining} != {total_final} - huy fix.",
+            )
+
+        payment_status = "PAID" if new_remaining <= 0 else "PARTIAL"
+        cur.execute(
+            "UPDATE oem_orders SET deposit_amount = ?, remaining_payment = ?, payment_status = ? WHERE id = ?",
+            (new_deposit, new_remaining, payment_status, _FIX_TD_DIAMOND_ORDER_ID),
+        )
+        cur.execute(
+            "UPDATE contacts SET initial_debt_company = ? WHERE id = ?",
+            (new_init_company, _FIX_TD_DIAMOND_CONTACT_ID),
+        )
+        # contacts.debt (tong no) KHONG doi vi tong khong thay doi, chi doi cach phan bo
+        # giua don va no dau ky. Doc lai de xac nhan.
+        cur.execute(
+            "SELECT id, initial_debt_company, initial_debt_personal, debt FROM contacts WHERE id = ?",
+            (_FIX_TD_DIAMOND_CONTACT_ID,),
+        )
+        contact_after = dict(cur.fetchone())
+        cur.execute(
+            "SELECT id, deposit_amount, remaining_payment, total_final_amount, payment_status FROM oem_orders WHERE id = ?",
+            (_FIX_TD_DIAMOND_ORDER_ID,),
+        )
+        order_after = dict(cur.fetchone())
+
+        from datetime import datetime as _dt
+        applied_at = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+        cur.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (_FIX_TD_DIAMOND_SETTINGS_KEY, applied_at),
+        )
+
+        conn.commit()
+        return {
+            "status": "ok",
+            "applied_at": applied_at,
+            "order_after": order_after,
+            "contact_after": contact_after,
+            "message": "Da va xong: don OEM-20261107-001 va NCC T&D Diamond cap nhat dung cong no thuc te.",
+        }
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        conn.close()

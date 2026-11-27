@@ -964,6 +964,7 @@ def get_staff_briefing(user: dict = Depends(get_current_user)):
                 FROM cashbook c
                 LEFT JOIN payment_accounts a ON c.account_id = a.id
                 WHERE (a.account_type = 'cash' OR c.account_id IS NULL)
+                AND COALESCE(c.status, 'active') != 'cancelled'
                 AND c.created_at >= ? AND c.created_at <= ?
                 """,
                 (today_start, today_end),

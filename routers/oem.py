@@ -653,11 +653,20 @@ def delete_oem_order(order_id: int, req: Optional[OEMOrderCancelRequest] = None,
             if order.get("payment_status") != "PAID" and remaining_debt > 0 and order.get("partner_id"):
                 cur.execute("UPDATE contacts SET debt = MAX(0, debt - ?) WHERE id = ?", (remaining_debt, order["partner_id"]))
 
-        # 2. Giữ lại phiếu chi cashbook liên quan (không xóa, chỉ đánh dấu đã hủy để tra cứu)
-        cur.execute('''
-        UPDATE cashbook SET note = COALESCE(note, '') || ' (Đã hủy đơn OEM — hoàn ứng)'
-        WHERE ref_type = 'oem_order' AND ref_id = ?
-        ''', (order_id,))
+        # 2. Hủy MỀM các phiếu chi/thu của đơn (cọc, trả nợ...) -> loại khỏi số dư, tổng thu chi, báo cáo ca.
+        #    Phiếu vẫn hiện trong sổ quỹ (gạch ngang, nhãn "Đã hủy") để tra cứu. Phần trả nợ gộp nhiều đơn
+        #    chỉ rút đúng phần của đơn này. Đơn nháp chưa phát sinh tiền nên bỏ qua.
+        user_name_cb = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
+        if status != "DRAFT":
+            from routers.cashbook import cancel_vouchers_for_order
+            cancel_vouchers_for_order(
+                cur, "oem_order", "OEM", order_id,
+                ((req.reason if req else None) or "").strip(), user_name_cb,
+            )
+
+        # Đơn hủy không còn nợ: đưa còn nợ về 0 để mọi màn công nợ/dự báo không đếm lại.
+        if status != "DRAFT":
+            cur.execute("UPDATE oem_orders SET remaining_payment = 0 WHERE id = ?", (order_id,))
 
         # 3. Nháp (DRAFT) chưa có tác động tiền/kho -> xóa thẳng như trước, không cần giữ lịch sử.
         # Đơn đã đặt cọc/nhận hàng -> soft-cancel (giữ bản ghi + audit trail để xem lại lịch sử).
@@ -1153,6 +1162,7 @@ def get_cashflow_debts_summary():
             COALESCE(fund_source, 'COMPANY') as fund_source,
             SUM(CASE WHEN type = 'in' THEN amount ELSE -amount END) as balance
         FROM cashbook
+        WHERE COALESCE(status, 'active') != 'cancelled'
         GROUP BY fund_source
     """)
     balances = {r["fund_source"]: r["balance"] for r in cur.fetchall()}
@@ -1254,7 +1264,7 @@ def list_supplier_debt_orders(supplier_id: int):
             p.vat_rate, p.vat_amount, p.fund_source,
             CASE WHEN (p.vat_rate > 0 OR p.vat_amount > 0) THEN 1 ELSE 0 END as has_vat
         FROM purchases p
-        WHERE p.supplier_id = ? AND p.debt_amount > 0
+        WHERE p.supplier_id = ? AND p.debt_amount > 0 AND p.status != 'cancelled'
         ORDER BY p.id ASC
     """, (supplier_id,))
     po_orders = [dict(r) for r in cur.fetchall()]
@@ -1268,7 +1278,7 @@ def list_supplier_debt_orders(supplier_id: int):
             o.vat_percent as vat_rate, 0 as vat_amount, o.fund_source,
             CASE WHEN (o.vat_percent > 0 OR o.fund_source = 'COMPANY') THEN 1 ELSE 0 END as has_vat
         FROM oem_orders o
-        WHERE o.partner_id = ? AND o.remaining_payment > 0
+        WHERE o.partner_id = ? AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
         ORDER BY o.id ASC
     """, (supplier_id,))
     oem_orders = [dict(r) for r in cur.fetchall()]
@@ -1299,7 +1309,7 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         cur.execute("""
             SELECT id, code, debt_amount, paid_amount, 'PO' as order_type
             FROM purchases 
-            WHERE supplier_id = ? AND debt_amount > 0 AND fund_source = 'COMPANY'
+            WHERE supplier_id = ? AND debt_amount > 0 AND status != 'cancelled' AND fund_source = 'COMPANY'
             ORDER BY id ASC
         """, (req.supplier_id,))
         pos = [dict(r) for r in cur.fetchall()]
@@ -1307,7 +1317,7 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         cur.execute("""
             SELECT id, code, remaining_payment as debt_amount, deposit_amount as paid_amount, 'OEM' as order_type
             FROM oem_orders
-            WHERE partner_id = ? AND remaining_payment > 0 AND fund_source = 'COMPANY'
+            WHERE partner_id = ? AND remaining_payment > 0 AND status != 'CANCELLED' AND fund_source = 'COMPANY'
             ORDER BY id ASC
         """, (req.supplier_id,))
         oems = [dict(r) for r in cur.fetchall()]
@@ -1316,7 +1326,7 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         cur.execute("""
             SELECT id, code, debt_amount, paid_amount, 'PO' as order_type
             FROM purchases 
-            WHERE supplier_id = ? AND debt_amount > 0 AND (fund_source != 'COMPANY' OR fund_source IS NULL)
+            WHERE supplier_id = ? AND debt_amount > 0 AND status != 'cancelled' AND (fund_source != 'COMPANY' OR fund_source IS NULL)
             ORDER BY id ASC
         """, (req.supplier_id,))
         pos = [dict(r) for r in cur.fetchall()]
@@ -1324,7 +1334,7 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
         cur.execute("""
             SELECT id, code, remaining_payment as debt_amount, deposit_amount as paid_amount, 'OEM' as order_type
             FROM oem_orders
-            WHERE partner_id = ? AND remaining_payment > 0 AND (fund_source != 'COMPANY' OR fund_source IS NULL)
+            WHERE partner_id = ? AND remaining_payment > 0 AND status != 'CANCELLED' AND (fund_source != 'COMPANY' OR fund_source IS NULL)
             ORDER BY id ASC
         """, (req.supplier_id,))
         oems = [dict(r) for r in cur.fetchall()]

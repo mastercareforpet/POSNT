@@ -16,6 +16,58 @@ logger = get_module_logger("cashbook")
 
 router = APIRouter(tags=["Cashbook & Reports"])
 
+def cancel_vouchers_for_order(cur, ref_type: str, alloc_type: str, order_id: int, reason: str, by: str) -> float:
+    """Hủy MỀM mọi phiếu thu/chi gắn với một đơn (phiếu nhập / đơn OEM) khi đơn bị hủy.
+
+    - Phiếu gắn trực tiếp (ref_type + ref_id = đơn): đánh dấu status='cancelled' -> loại khỏi
+      số dư tài khoản, tổng thu/chi, báo cáo ca; vẫn hiện trong sổ quỹ (gạch ngang) để tra cứu.
+    - Phiếu trả nợ gộp nhiều đơn (cashbook_allocations): chỉ rút phần thuộc đơn này ra khỏi phiếu
+      (giảm amount, xóa dòng allocation); nếu phiếu về 0 thì hủy luôn.
+    Trả về tổng tiền đã gỡ khỏi sổ quỹ.
+    """
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    tag = f" (Đã hủy theo đơn — {reason})" if reason else " (Đã hủy theo đơn)"
+    total = 0.0
+    cur.execute(
+        "SELECT id, amount FROM cashbook WHERE ref_type = ? AND ref_id = ? AND COALESCE(status, 'active') != 'cancelled'",
+        (ref_type, order_id),
+    )
+    direct_ids = set()
+    for r in cur.fetchall():
+        direct_ids.add(r["id"])
+        total += float(r["amount"] or 0.0)
+        cur.execute(
+            "UPDATE cashbook SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, "
+            "note = COALESCE(note, '') || ?, updated_by = ?, updated_at = ? WHERE id = ?",
+            (now, reason or None, tag, by, now, r["id"]),
+        )
+    cur.execute(
+        "SELECT a.id AS aid, a.cashbook_id, a.amount AS a_amount, c.amount AS c_amount "
+        "FROM cashbook_allocations a JOIN cashbook c ON c.id = a.cashbook_id "
+        "WHERE a.order_type = ? AND a.order_id = ? AND COALESCE(c.status, 'active') != 'cancelled'",
+        (alloc_type, order_id),
+    )
+    for r in cur.fetchall():
+        if r["cashbook_id"] in direct_ids:
+            continue
+        a_amt = float(r["a_amount"] or 0.0)
+        new_amt = round(float(r["c_amount"] or 0.0) - a_amt, 2)
+        total += a_amt
+        if new_amt <= 0.5:
+            cur.execute(
+                "UPDATE cashbook SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, "
+                "note = COALESCE(note, '') || ?, updated_by = ?, updated_at = ? WHERE id = ?",
+                (now, reason or None, tag, by, now, r["cashbook_id"]),
+            )
+        else:
+            cur.execute(
+                "UPDATE cashbook SET amount = ?, note = COALESCE(note, '') || ?, updated_by = ?, updated_at = ? WHERE id = ?",
+                (new_amt, f" (Đã rút {a_amt:,.0f}đ của đơn bị hủy)", by, now, r["cashbook_id"]),
+            )
+        cur.execute("DELETE FROM cashbook_allocations WHERE id = ?", (r["aid"],))
+    return total
+
+
 def generate_cashbook_code(cur, prefix: str = "SQ") -> str:
     """Sinh mã phiếu Thu / Chi theo cấu hình người dùng (date_seq / seq / datetime, chống trùng mã vĩnh viễn)"""
     cfg = {}
@@ -99,7 +151,7 @@ def list_payment_accounts():
                 END
             ), 0) as transaction_sum
         FROM payment_accounts pa
-        LEFT JOIN cashbook cb ON cb.account_id = pa.id
+        LEFT JOIN cashbook cb ON cb.account_id = pa.id AND COALESCE(cb.status, 'active') != 'cancelled'
         WHERE pa.is_active = 1
         GROUP BY pa.id
         ORDER BY pa.is_default DESC, pa.id ASC
@@ -205,9 +257,12 @@ def _build_cashbook_filter_sql(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     search_query: Optional[str] = None,
+    exclude_cancelled: bool = False,
 ):
     where_clauses = ["1=1"]
     params = []
+    if exclude_cancelled:
+        where_clauses.append("COALESCE(cb.status, 'active') != 'cancelled'")
     if type:
         norm_type = "in" if type in ["in", "THU", "Thu"] else "out"
         where_clauses.append("(cb.type = ? OR cb.type = ?)")
@@ -302,6 +357,7 @@ def export_cashbook_excel(
         from_date=from_date,
         to_date=to_date,
         search_query=query,
+        exclude_cancelled=True,
     )
     cur.execute(
         f"""
@@ -538,6 +594,9 @@ def update_cashbook_voucher(
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu thu chi")
 
     current = dict(row)
+    if (current.get("status") or "active") == "cancelled":
+        conn.close()
+        raise HTTPException(status_code=400, detail="Phiếu này đã bị hủy theo đơn hàng nên không thể sửa.")
     updates = []
     params = []
 
@@ -606,6 +665,13 @@ def delete_cashbook_voucher(
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu thu chi")
 
     current = dict(row)
+    if (current.get("status") or "active") == "cancelled":
+        # Phiếu đã hủy theo đơn: công nợ/đơn đã được xử lý lúc hủy đơn -> chỉ xóa dòng, không hoàn tác lần 2.
+        cur.execute("DELETE FROM cashbook_allocations WHERE cashbook_id = ?", (voucher_id,))
+        cur.execute("DELETE FROM cashbook WHERE id = ?", (voucher_id,))
+        conn.commit()
+        conn.close()
+        return {"success": True, "message": "Đã xóa phiếu đã hủy"}
     cb_type = (current.get("type") or "").lower()
     ref_type = (current.get("ref_type") or "").lower()
     ref_id = current.get("ref_id")
@@ -952,9 +1018,9 @@ def report_summary():
     cur.execute("SELECT COALESCE(SUM(final_amount), 0) as revenue, COALESCE(SUM(debt_amount), 0) as customer_debt FROM orders")
     order_stat = cur.fetchone()
     # Tong chi & Thu so quy
-    cur.execute("SELECT COALESCE(SUM(amount), 0) FROM cashbook WHERE type IN ('in', 'THU')")
+    cur.execute("SELECT COALESCE(SUM(amount), 0) FROM cashbook WHERE type IN ('in', 'THU') AND COALESCE(status, 'active') != 'cancelled'")
     total_in = cur.fetchone()[0]
-    cur.execute("SELECT COALESCE(SUM(amount), 0) FROM cashbook WHERE type IN ('out', 'CHI')")
+    cur.execute("SELECT COALESCE(SUM(amount), 0) FROM cashbook WHERE type IN ('out', 'CHI') AND COALESCE(status, 'active') != 'cancelled'")
     total_out = cur.fetchone()[0]
     # No NCC
     cur.execute("SELECT COALESCE(SUM(debt), 0) FROM contacts WHERE type = 'supplier'")

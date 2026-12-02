@@ -70,66 +70,87 @@ def test_classify_day_off_full():
 
 
 def test_classify_day_off_morning_single_punch_early():
-    # 13:30 = 810 <= 930 -> cin = 810, cout = None
+    # 13:30 = 810 <= 930 -> cin = 810, cout = None -> thiếu chấm công ra bị phạt -50k
     inp = DayInput(work_date=date(2025, 5, 5), punches=[810], leave="off_morning")
     res = classify_day(inp, KHO, R)
     assert res.check_in == 810
     assert res.check_out is None
     assert res.credit == 0.5
     assert res.code == "X/2"
-    assert res.penalty == 0  # missing_out suppressed
-    assert "missing_out" not in res.violations
+    assert res.penalty == R.missing_punch
+    assert "missing_out" in res.violations
 
 
 def test_classify_day_off_morning_single_punch_late():
-    # 18:00 = 1080 > 930 -> cin = None, cout = 1080
+    # 18:00 = 1080 > 930 -> cin = None, cout = 1080 -> thiếu chấm công vào bị phạt -50k
     inp = DayInput(work_date=date(2025, 5, 6), punches=[1080], leave="off_morning")
     res = classify_day(inp, KHO, R)
     assert res.check_in is None
     assert res.check_out == 1080
     assert res.credit == 0.5
     assert res.code == "X/2"
-    assert res.penalty == 0  # missing_in suppressed
-    assert "missing_in" not in res.violations
+    assert res.penalty == R.missing_punch
+    assert "missing_in" in res.violations
 
 
 def test_classify_day_off_morning_probation():
-    inp = DayInput(work_date=date(2025, 5, 7), punches=[810], leave="off_morning", probation=True)
+    inp = DayInput(work_date=date(2025, 5, 7), punches=[810, 1080], leave="off_morning", probation=True)
     res = classify_day(inp, KHO, R)
     assert res.credit == 0.5
     assert res.code == "TV/2"
     assert res.penalty == 0
 
 
-def test_classify_day_off_morning_no_punches_suppresses_absent():
+def test_classify_day_off_morning_no_punches_is_absent():
     inp = DayInput(work_date=date(2025, 5, 8), punches=[], leave="off_morning")
     res = classify_day(inp, KHO, R)
-    assert res.penalty == 0  # absent penalty waived/suppressed
+    assert "absent" in res.violations
+    assert res.penalty == R.absent
 
 
 def test_classify_day_off_afternoon_single_punch_early():
-    # 08:00 = 480 < 630 -> cin = 480, cout = None
+    # 08:00 = 480 < 630 -> cin = 480, cout = None -> thiếu chấm công ra bị phạt -50k
     inp = DayInput(work_date=date(2025, 5, 9), punches=[480], leave="off_afternoon")
     res = classify_day(inp, KHO, R)
     assert res.check_in == 480
     assert res.check_out is None
     assert res.credit == 0.5
     assert res.code == "X/2"
-    assert res.penalty == 0  # missing_out suppressed
-    assert "missing_out" not in res.violations
+    assert res.penalty == R.missing_punch
+    assert "missing_out" in res.violations
 
 
 def test_classify_day_off_afternoon_single_punch_late():
-    # 12:00 = 720 >= 630 -> cin = None, cout = 720
+    # 12:00 = 720 >= 630 -> cin = None, cout = 720 -> thiếu chấm công vào bị phạt -50k
     inp = DayInput(work_date=date(2025, 5, 10), punches=[720], leave="off_afternoon")
     res = classify_day(inp, KHO, R)
     assert res.check_in is None
     assert res.check_out == 720
     assert res.credit == 0.5
     assert res.code == "X/2"
+    assert "missing_in" in res.violations
+    assert res.penalty == R.missing_punch
     # End is 720, so cout >= end -> no early penalty
     assert res.early_min == 0
     assert "early" not in res.violations
+
+
+def test_classify_day_early_leave_credit_override_keeps_punches_and_early_violation():
+    # Về sớm 08:00 - 15:00 (5.5h < 7h) mặc định 0.5 công; chỉnh tay credit_override=1.0 -> 1.0 công (X),
+    # vẫn giữ giờ quẹt thật và vi phạm 'early' (chỉ miễn chuyên cần khi waive=True)
+    inp_auto = DayInput(work_date=date(2025, 5, 13), punches=[480, 900])
+    res_auto = classify_day(inp_auto, VP, R)
+    assert res_auto.credit == 0.5
+    assert res_auto.code == "X/2"
+    assert "early" in res_auto.violations
+
+    inp_ov = DayInput(work_date=date(2025, 5, 13), punches=[480, 900], credit_override=1.0)
+    res_ov = classify_day(inp_ov, VP, R)
+    assert res_ov.credit == 1.0
+    assert res_ov.code == "X"
+    assert res_ov.check_in == 480 and res_ov.check_out == 900
+    assert "early" in res_ov.violations
+    assert res_ov.waived is False
 
 
 def test_classify_day_off_afternoon_full_morning_shift():
@@ -171,14 +192,14 @@ def test_api_leaves_crud(sample_staff):
     assert data["leave_type"] == "off_morning"
     leave_id = data["id"]
 
-    # Verify sync to staff_attendance
+    # Verify sync to staff_attendance (KHÔNG tự bật waive=1)
     conn = _db()
     cur = conn.cursor()
     cur.execute("SELECT leave_type, waive, note FROM staff_attendance WHERE staff_id = ? AND work_date = ?", (sid, work_date))
     att = cur.fetchone()
     assert att is not None
     assert att["leave_type"] == "off_morning"
-    assert att["waive"] == 1
+    assert att["waive"] == 0
     assert "Việc gia đình" in (att["note"] or "")
     conn.close()
 
@@ -231,14 +252,50 @@ def test_api_leaves_sync_sheets(sample_staff):
     assert rows[1]["leave_type"] == "off_afternoon"
     assert rows[2]["leave_type"] == "off"
 
-    # Also verify synced to attendance
+    # Also verify synced to attendance (KHÔNG tự bật waive=1)
     cur.execute("SELECT work_date, leave_type, waive FROM staff_attendance WHERE staff_id = ? ORDER BY work_date", (sid,))
     att_rows = cur.fetchall()
     assert len(att_rows) == 3
-    assert att_rows[0]["leave_type"] == "off_morning" and att_rows[0]["waive"] == 1
-    assert att_rows[1]["leave_type"] == "off_afternoon" and att_rows[1]["waive"] == 1
-    assert att_rows[2]["leave_type"] == "off" and att_rows[2]["waive"] == 1
+    assert att_rows[0]["leave_type"] == "off_morning" and att_rows[0]["waive"] == 0
+    assert att_rows[1]["leave_type"] == "off_afternoon" and att_rows[1]["waive"] == 0
+    assert att_rows[2]["leave_type"] == "off" and att_rows[2]["waive"] == 0
     conn.close()
+
+
+def test_api_edit_early_leave_half_day_to_full_day(sample_staff):
+    sid = sample_staff
+    work_date = "2025-05-14"
+    # Ghi nhận ngày về sớm 08:00 - 15:00 (mặc định 0.5 công)
+    conn = _db()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO staff_attendance (staff_id, work_date, punches, leave_type, waive, source)
+        VALUES (?, ?, '["08:00", "15:00"]', NULL, 0, 'device')
+    """, (sid, work_date))
+    conn.commit()
+    conn.close()
+
+    # Sửa trong modal thành X (1.0 công) nhưng vẫn giữ nguyên giờ quẹt thật ["08:00", "15:00"]
+    res = client.put("/api/hrm/attendance", json={
+        "staff_id": sid,
+        "work_date": work_date,
+        "code": "X",
+        "punches": ["08:00", "15:00"],
+        "waive": False,
+        "note": "Quản lý duyệt tính đủ 1 công",
+    })
+    assert res.status_code == 200, res.text
+
+    grid = client.get("/api/hrm/attendance?month=2025-05")
+    assert grid.status_code == 200
+    emp = next(e for e in grid.json()["employees"] if e["staff_id"] == sid)
+    day = next(d for d in emp["days"] if d["date"] == work_date)
+    assert day["credit"] == 1.0
+    assert day["code"] == "X"
+    assert day["credit_override"] == 1.0
+    assert day["check_in"] == "08:00" and day["check_out"] == "15:00"
+    assert "early" in day["violations"]
+    assert day["waive"] is False
 
 
 # ── 3. Periods & Month Selector Variant B Tests ──

@@ -221,10 +221,12 @@ def test_half_day_leave_before_excel_import_still_imports_punches_and_credits_ha
     d04 = next(d for d in line["days"] if d["date"] == "2026-11-04")
     assert d21["code"] == "X/2"
     assert d21["credit"] == 0.5
-    assert d21["penalty"] == 0
+    assert d21["penalty"] == 0  # dòng này được gán waive=1 thủ công trong fixture
+    assert "missing_out" in d21["violations"]
     assert d04["code"] == "X/2"
     assert d04["credit"] == 0.5
-    assert d04["penalty"] == 0
+    assert "missing_out" in d04["violations"]
+    assert d04["penalty"] == 50000  # tạo qua /leaves không tự bật waive=1 -> phạt quên quẹt ra 50k
 
 
 def test_zero_attendance_data_gets_no_holiday_pay():

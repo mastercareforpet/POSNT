@@ -267,12 +267,21 @@ def day_to_dict(r) -> dict:
             "ot_suggest_hours": r.ot_suggest_hours, "holiday": r.holiday, "employed": r.employed, "waived": r.waived}
 
 
-def payroll_staff(cur, first: date) -> list:
+def payroll_staff(cur, first: date, last: date = None) -> list:
+    if last is None:
+        last = date(first.year, first.month, calendar.monthrange(first.year, first.month)[1])
+    last_iso = last.isoformat()
     cur.execute("""SELECT * FROM staff
-                   WHERE (COALESCE(is_active, 1) = 1 OR (leave_date IS NOT NULL AND leave_date >= ?))
-                     AND COALESCE(is_payroll_staff, 1) = 1
-                     AND (COALESCE(base_salary,0) > 0 OR is_spa_worker = 1 OR COALESCE(employee_code,'') != '')
-                   ORDER BY COALESCE(employee_code, 'zz'), id""", (first.isoformat(),))
+                   WHERE COALESCE(is_payroll_staff, 1) = 1
+                     AND COALESCE(is_active, 1) = 1
+                     AND (leave_date IS NULL OR TRIM(leave_date) = '' OR substr(TRIM(leave_date), 1, 10) >= ?)
+                     AND (
+                         (NULLIF(TRIM(COALESCE(hire_date, '')), '') IS NULL AND NULLIF(TRIM(COALESCE(probation_start, '')), '') IS NULL)
+                         OR (NULLIF(TRIM(COALESCE(hire_date, '')), '') IS NOT NULL AND substr(TRIM(hire_date), 1, 10) <= ?)
+                         OR (NULLIF(TRIM(COALESCE(probation_start, '')), '') IS NOT NULL AND substr(TRIM(probation_start), 1, 10) <= ?)
+                     )
+                   ORDER BY COALESCE(NULLIF(TRIM(employee_code), ''), 'zz'), id""",
+                (first.isoformat(), last_iso, last_iso))
     return cur.fetchall()
 
 
@@ -386,7 +395,7 @@ def calculate_period(cur, month: str, today: date = None) -> dict:
                    WHERE pp.month = ?""", (f"{prev_y:04d}-{prev_m:02d}",))
     prev_net = {r["staff_id"]: float(r["net_pay"] or 0) for r in cur.fetchall()}
     seen = set()
-    for s in payroll_staff(cur, first):
+    for s in payroll_staff(cur, first, last):
         ex = existing.get(s["id"])
         ex_dict = dict(ex) if ex else {}
         manual = {k: float(ex_dict.get(k) or 0) for k in MANUAL_FIELDS} if ex_dict else {}
@@ -433,12 +442,19 @@ def get_period(cur, month: str) -> dict:
 
 
 def update_manual(cur, month: str, staff_id: int, fields: dict, today: date = None) -> dict:
-    parse_month(month)
+    y, m, first, last = parse_month(month)
     period = _period(cur, month)
-    if not period or period["status"] != "draft":
+    if period and period["status"] != "draft":
         raise HTTPException(400, "Chỉ sửa được khi bảng lương đang ở trạng thái tạm tính")
+    if not period:
+        calculate_period(cur, month, today)
+        period = _period(cur, month)
     cur.execute("SELECT * FROM payroll_lines WHERE period_id = ? AND staff_id = ?", (period["id"], staff_id))
     row = cur.fetchone()
+    if not row:
+        calculate_period(cur, month, today)
+        cur.execute("SELECT * FROM payroll_lines WHERE period_id = ? AND staff_id = ?", (period["id"], staff_id))
+        row = cur.fetchone()
     if not row:
         raise HTTPException(404, "Nhân viên không có trong bảng lương tháng này")
     row_dict = dict(row)

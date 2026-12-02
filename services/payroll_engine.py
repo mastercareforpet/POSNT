@@ -174,13 +174,13 @@ def classify_day(d: DayInput, b: Block, r: Rules) -> DayResult:
             res.code, res.credit = base, 1.0
         return res
     if not d.punches:
-        if d.is_holiday:
+        if d.no_attendance_data:
+            res.code = ""
+            res.penalty = 0
+        elif d.is_holiday:
             res.code = "L"
         elif d.work_date.weekday() == 6 and b.off_sunday:
             res.code = "CN"
-        elif d.no_attendance_data:
-            res.code = ""
-            res.penalty = 0
         else:
             if d.leave != "off_morning":
                 res.violations.append("absent")
@@ -295,7 +295,7 @@ def calc_payslip(*, base_salary: int, allowance: int, std_days_month: int, std_h
     worked_credit = days_off + days_prob + sum(1 for x in days if x.code == "L")
     attendance_ok = full_month and not violation_days and worked_credit >= std_days_month and not attendance_exempt
     attendance_bonus = rules.attendance_bonus if attendance_ok else 0
-    birthday = rules.birthday_bonus if birthday_in_month else 0
+    birthday = rules.birthday_bonus if (birthday_in_month and worked_credit > 0) else 0
 
     gross = (pay_days + Decimal(allowance) + Decimal(fuel_other) + holiday_pay + Decimal(commission)
              + Decimal(spa_commission) + Decimal(tips) + Decimal(birthday) + Decimal(attendance_bonus)

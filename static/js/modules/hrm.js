@@ -8,6 +8,10 @@
     let leavesData = [];
     let overtimeData = [];
     let advancesData = [];
+    let bonusesData = null;
+    let hrmBonusesTypeFilter = 'all'; // 'all' | 'fuel' | 'bonus' | 'deduction'
+    let hrmBonusesStaffFilter = null;
+    let hrmLineModalFocusType = 'bonus';
 
     // ── Trạng thái Kỳ Xem Dữ Liệu Dùng Chung (HRM <-> Pancake) & Gom Nhóm ──
     let hrmPeriodMode = 'this_month'; // 'this_month' | 'prev_month' | 'month' | 'range'
@@ -201,6 +205,7 @@
         if (currentSubTab === 'leaves') renderHrmLeavesTable();
         else if (currentSubTab === 'overtime') renderHrmOvertimeTable();
         else if (currentSubTab === 'advances') renderHrmAdvancesTable();
+        else if (currentSubTab === 'bonuses') renderHrmBonusesTable();
         else if (currentSubTab === 'adjustments') filterHrmAdjustmentsTable();
     };
 
@@ -323,7 +328,7 @@
 
     window.switchHrmSubTab = function(sub) {
         currentSubTab = sub;
-        ['payroll', 'commissions', 'attendance', 'leaves', 'overtime', 'advances', 'adjustments', 'staff', 'config'].forEach(s => {
+        ['payroll', 'commissions', 'attendance', 'leaves', 'overtime', 'advances', 'bonuses', 'adjustments', 'staff', 'config'].forEach(s => {
             const pane = document.getElementById(`hrm-subtab-${s}`);
             const btn = document.getElementById(`btn-hrm-tab-${s}`);
             if (pane) pane.classList.toggle('hidden', s !== sub);
@@ -349,6 +354,7 @@
         else if (currentSubTab === 'leaves') loadHrmLeaves(month);
         else if (currentSubTab === 'overtime') loadHrmOvertime(month);
         else if (currentSubTab === 'advances') loadHrmAdvances(month);
+        else if (currentSubTab === 'bonuses') loadHrmBonuses(month);
         else if (currentSubTab === 'adjustments') loadHrmSalaryAdjustments();
         else if (currentSubTab === 'staff') loadHrmStaff();
         else if (currentSubTab === 'config') loadHrmConfig();
@@ -600,9 +606,7 @@
                 case 'allowance':
                     return `<td class="p-2.5 text-right font-mono">${fmtN(l.allowance)}</td>`;
                 case 'fuel_other':
-                    return isDraft
-                        ? `<td onclick="openHrmManualItemsModal(${l.staff_id}, 'fuel')" class="p-2.5 text-right font-mono text-sky-700 cursor-pointer hover:bg-sky-50 hover:underline whitespace-nowrap" title="Bấm để thêm / sửa các khoản Phụ cấp xăng xe, điện thoại, khác">${fmtN(l.fuel_other)} <i class="ph ph-pencil-simple text-slate-400"></i></td>`
-                        : `<td class="p-2.5 text-right font-mono">${fmtN(l.fuel_other)}</td>`;
+                    return `<td onclick="jumpToHrmBonusesTab(${l.staff_id}, 'fuel')" class="p-2.5 text-right font-mono text-sky-700 cursor-pointer hover:bg-sky-50 hover:underline whitespace-nowrap" title="Bấm để xem / điều chỉnh ở tab Thưởng, Phạt &amp; PC">${fmtN(l.fuel_other)}</td>`;
                 case 'holiday_pay':
                     return `<td class="p-2.5 text-right font-mono">${fmtN(l.holiday_pay)}</td>`;
                 case 'commission':
@@ -616,9 +620,7 @@
                 case 'birthday_bonus':
                     return `<td class="p-2.5 text-right font-mono">${fmtN(l.birthday_bonus)}</td>`;
                 case 'bonus_other':
-                    return isDraft
-                        ? `<td onclick="openHrmManualItemsModal(${l.staff_id}, 'bonus')" class="p-2.5 text-right font-mono font-bold text-emerald-700 cursor-pointer hover:bg-emerald-50 hover:underline whitespace-nowrap" title="Bấm để thêm / sửa các khoản Thưởng nóng, thưởng khác">${fmtN(l.bonus_other)} <i class="ph ph-pencil-simple text-slate-400"></i></td>`
-                        : `<td class="p-2.5 text-right font-mono text-emerald-700">${fmtN(l.bonus_other)}</td>`;
+                    return `<td onclick="jumpToHrmBonusesTab(${l.staff_id}, 'bonus')" class="p-2.5 text-right font-mono font-bold text-emerald-700 cursor-pointer hover:bg-emerald-50 hover:underline whitespace-nowrap" title="Bấm để xem / điều chỉnh ở tab Thưởng, Phạt &amp; PC">${fmtN(l.bonus_other)}</td>`;
                 case 'ot_pay':
                     return `<td class="p-2.5 text-right font-mono font-bold text-amber-700">${fmtN(l.ot_pay)}</td>`;
                 case 'gross':
@@ -628,9 +630,7 @@
                 case 'advances':
                     return `<td class="p-2.5 text-right font-mono font-bold text-rose-600">-${fmtN(l.advances)}</td>`;
                 case 'deduction_other':
-                    return isDraft
-                        ? `<td onclick="openHrmManualItemsModal(${l.staff_id}, 'deduction')" class="p-2.5 text-right font-mono font-bold text-rose-600 cursor-pointer hover:bg-rose-50 hover:underline whitespace-nowrap" title="Bấm để thêm / sửa các khoản Giảm trừ khác">-${fmtN(l.deduction_other)} <i class="ph ph-pencil-simple text-slate-400"></i></td>`
-                        : `<td class="p-2.5 text-right font-mono font-bold text-rose-600">-${fmtN(l.deduction_other)}</td>`;
+                    return `<td onclick="jumpToHrmBonusesTab(${l.staff_id}, 'deduction')" class="p-2.5 text-right font-mono font-bold text-rose-600 cursor-pointer hover:bg-rose-50 hover:underline whitespace-nowrap" title="Bấm để xem / điều chỉnh ở tab Thưởng, Phạt &amp; PC">-${fmtN(l.deduction_other)}</td>`;
                 case 'insurance':
                     return `<td class="p-2.5 text-right font-mono font-bold text-sky-700">${l.insurance ? '-' + fmtN(l.insurance) : '—'}</td>`;
                 case 'pit':
@@ -2422,16 +2422,46 @@
         document.getElementById('hrm-edit-day-date').value = dateStr;
 
         let staffName = 'Nhân viên';
-        if (attendanceData && attendanceData.matrix) {
-            const row = attendanceData.matrix.find(m => m.staff_id === staffId);
-            if (row) staffName = row.name;
+        let dayObj = null;
+        if (attendanceData && Array.isArray(attendanceData.employees)) {
+            const emp = attendanceData.employees.find(e => Number(e.staff_id) === Number(staffId));
+            if (emp) {
+                staffName = emp.name || staffName;
+                if (Array.isArray(emp.days)) {
+                    dayObj = emp.days.find(d => d.date === dateStr) || null;
+                }
+            }
+        }
+        if (!dayObj && payrollData && Array.isArray(payrollData.lines)) {
+            const line = payrollData.lines.find(l => Number(l.staff_id) === Number(staffId));
+            if (line) {
+                if (staffName === 'Nhân viên') staffName = line.name || staffName;
+                if (Array.isArray(line.days)) {
+                    dayObj = line.days.find(d => d.date === dateStr) || null;
+                }
+            }
         }
         document.getElementById('hrm-edit-day-staff-name').textContent = `Nhân viên: ${staffName}`;
         document.getElementById('hrm-edit-day-date-text').textContent = `Ngày điều chỉnh: ${dateStr}`;
-        document.getElementById('hrm-edit-day-code').value = currentCode || 'X';
-        document.getElementById('hrm-edit-day-punches').value = '';
-        document.getElementById('hrm-edit-day-waive').checked = false;
-        document.getElementById('hrm-edit-day-note').value = '';
+
+        let resolvedCode = currentCode || 'X';
+        if (dayObj && dayObj.leave_type) {
+            if (dayObj.leave_type === 'off') resolvedCode = 'OFF';
+            else if (dayObj.leave_type === 'off_morning' || dayObj.leave_type === 'off_afternoon') resolvedCode = dayObj.leave_type;
+        } else if (dayObj && dayObj.code) {
+            resolvedCode = dayObj.code;
+        }
+        const codeSel = document.getElementById('hrm-edit-day-code');
+        if (codeSel) {
+            const validVals = Array.from(codeSel.options).map(o => o.value);
+            codeSel.value = validVals.includes(resolvedCode) ? resolvedCode : 'X';
+        }
+        const punchesList = (dayObj && Array.isArray(dayObj.punches) && dayObj.punches.length)
+            ? dayObj.punches
+            : (dayObj ? [dayObj.check_in, dayObj.check_out].filter(Boolean) : []);
+        document.getElementById('hrm-edit-day-punches').value = punchesList.join(', ');
+        document.getElementById('hrm-edit-day-waive').checked = Boolean(dayObj && (dayObj.waive || dayObj.waived));
+        document.getElementById('hrm-edit-day-note').value = (dayObj && dayObj.note) ? dayObj.note : '';
 
         const modal = document.getElementById('modal-hrm-edit-day');
         if (modal) modal.classList.remove('hidden');
@@ -2470,14 +2500,20 @@
                 alert(data.detail || "Lỗi cập nhật công");
                 return;
             }
-            if (window.showToast) window.showToast("Đã cập nhật công thành công", "success");
+            const month = getSelectedMonth();
+            // Tự tính lại kỳ lương đang tạm tính để Bảng Lương khớp ngay với công vừa sửa
+            try {
+                await fetch(`/api/hrm/payroll/${month}/calculate`, { method: 'POST' });
+            } catch (_) {}
+            if (window.showToast) window.showToast("Đã cập nhật công & tính lại bảng lương", "success");
             closeHrmEditDayModal();
-            loadHrmAttendance(getSelectedMonth());
-            // Nếu đang mở modal chi tiết công hoặc đang ở subtab payroll thì refresh
+            loadHrmAttendance(month);
             if (!document.getElementById('modal-hrm-staff-days-detail')?.classList.contains('hidden')) {
-                loadHrmPayroll(getSelectedMonth()).then(() => {
+                loadHrmPayroll(month).then(() => {
                     viewHrmStaffDaysDetail(staffId);
                 });
+            } else if (currentSubTab === 'payroll') {
+                loadHrmPayroll(month);
             }
         } catch (e) {
             console.error(e);
@@ -2545,21 +2581,20 @@
         }
     };
 
-    window.openHrmManualItemsModal = async function(staffId, focusType = 'bonus', explicitMonth = '') {
-        const month = explicitMonth || getSelectedMonth();
-        hrmEditLineTargetMonth = month;
-        document.getElementById('hrm-line-staff-id').value = staffId;
+    async function _populateHrmManualModalForStaff(staffId, focusType = 'bonus', month = '') {
+        const targetMonth = month || hrmEditLineTargetMonth || getSelectedMonth();
+        document.getElementById('hrm-line-staff-id').value = staffId || '';
 
         let line = null;
-        if (payrollData && payrollData.month === month && Array.isArray(payrollData.lines)) {
+        if (payrollData && payrollData.month === targetMonth && Array.isArray(payrollData.lines)) {
             line = payrollData.lines.find(l => Number(l.staff_id) === Number(staffId));
         }
-        if (!line && activePayslipContext && activePayslipContext.month === month && Number(activePayslipContext.staffId) === Number(staffId)) {
+        if (!line && activePayslipContext && activePayslipContext.month === targetMonth && Number(activePayslipContext.staffId) === Number(staffId)) {
             line = activePayslipContext.payslip;
         }
-        if (!line) {
+        if (!line && staffId) {
             try {
-                const r = await fetch(`/api/hrm/payroll/${month}`);
+                const r = await fetch(`/api/hrm/payroll/${targetMonth}`);
                 if (r.ok) {
                     const pData = await r.json();
                     if (Array.isArray(pData.lines)) {
@@ -2569,10 +2604,16 @@
             } catch (e) {}
         }
 
+        const staffFromBonuses = (bonusesData && Array.isArray(bonusesData.active_staff))
+            ? bonusesData.active_staff.find(s => Number(s.id) === Number(staffId))
+            : null;
         const staffName = line
-            ? `${line.name || activePayslipContext?.staffName || 'Nhân viên'} (${line.employee_code || activePayslipContext?.staffCode || '#' + staffId}) — Kỳ ${month.slice(5)}/${month.slice(0, 4)}`
-            : `Nhân viên #${staffId} — Kỳ ${month.slice(5)}/${month.slice(0, 4)}`;
-        document.getElementById('hrm-line-staff-name').textContent = staffName;
+            ? `${line.name || activePayslipContext?.staffName || 'Nhân viên'} (${line.employee_code || activePayslipContext?.staffCode || '#' + staffId}) — Kỳ ${targetMonth.slice(5)}/${targetMonth.slice(0, 4)}`
+            : (staffFromBonuses
+                ? `${staffFromBonuses.name} (${staffFromBonuses.employee_code || '#' + staffId}) — Kỳ ${targetMonth.slice(5)}/${targetMonth.slice(0, 4)}`
+                : (staffId ? `Nhân viên #${staffId} — Kỳ ${targetMonth.slice(5)}/${targetMonth.slice(0, 4)}` : `Chưa chọn nhân viên — Kỳ ${targetMonth.slice(5)}/${targetMonth.slice(0, 4)}`));
+        const nameEl = document.getElementById('hrm-line-staff-name');
+        if (nameEl) nameEl.textContent = staffName;
 
         const listEl = document.getElementById('hrm-line-items-list');
         if (listEl) listEl.innerHTML = '';
@@ -2581,23 +2622,90 @@
         if (existingItems.length > 0) {
             existingItems.forEach(it => addHrmManualItemRow(it.type, it.label || '', Number(it.amount) || 0, false));
         }
-        // Nếu loại khoản người dùng vừa bấm vào chưa có dòng trống nào thì tạo sẵn 1 dòng mới đúng loại đó để gõ ngay
         if (!existingItems.some(it => it.type === focusType)) {
             addHrmManualItemRow(focusType, '', 0, true);
         } else {
             recalcHrmManualItemsTotals();
         }
 
-        // Chỉ điền sẵn ghi chú bổ sung nếu nó không phải chuỗi tự sinh từ các dòng khoản mục
         const noteEl = document.getElementById('hrm-line-manual-note');
         if (noteEl) {
             const curNote = (line && line.manual_note) ? String(line.manual_note) : '';
             const looksAuto = existingItems.length > 0 && existingItems.every(it => curNote.includes(it.label));
             noteEl.value = looksAuto ? '' : curNote;
         }
+    }
 
+    window.openHrmManualItemsModal = async function(staffId, focusType = 'bonus', explicitMonth = '') {
+        const month = explicitMonth || getSelectedMonth();
+        hrmEditLineTargetMonth = month;
+        hrmLineModalFocusType = focusType || 'bonus';
+        const pickerWrap = document.getElementById('hrm-line-staff-picker-wrap');
+        if (pickerWrap) pickerWrap.classList.add('hidden');
+        await _populateHrmManualModalForStaff(staffId, focusType, month);
         const modal = document.getElementById('modal-hrm-edit-line');
         if (modal) modal.classList.remove('hidden');
+    };
+
+    window.openHrmBonusCreateModal = async function(preselectStaffId = null, defaultType = 'bonus') {
+        const month = getSelectedMonth();
+        if (!bonusesData || bonusesData.month !== month) {
+            await loadHrmBonuses(month);
+        }
+        if (bonusesData && bonusesData.status !== 'draft') {
+            if (window.showToast) window.showToast('Bảng lương kỳ này đã chốt, mở khóa trước khi thêm/sửa khoản thưởng/phạt/phụ cấp', 'warning');
+            return;
+        }
+        hrmEditLineTargetMonth = month;
+        hrmLineModalFocusType = defaultType || 'bonus';
+        const staffList = (bonusesData && Array.isArray(bonusesData.active_staff)) ? bonusesData.active_staff : [];
+        if (staffList.length === 0) {
+            if (window.showToast) window.showToast('Không có nhân viên đang làm việc trong kỳ này', 'warning');
+            return;
+        }
+        const pickerWrap = document.getElementById('hrm-line-staff-picker-wrap');
+        if (pickerWrap) pickerWrap.classList.remove('hidden');
+        const searchEl = document.getElementById('hrm-line-staff-search');
+        if (searchEl) searchEl.value = '';
+        const chosenId = preselectStaffId || hrmBonusesStaffFilter || staffList[0].id;
+        _renderHrmLineStaffSelectOptions('', chosenId);
+        await _populateHrmManualModalForStaff(chosenId, defaultType, month);
+        const modal = document.getElementById('modal-hrm-edit-line');
+        if (modal) modal.classList.remove('hidden');
+    };
+
+    function _renderHrmLineStaffSelectOptions(query = '', selectedId = null) {
+        const sel = document.getElementById('hrm-line-staff-select');
+        if (!sel) return;
+        const staffList = (bonusesData && Array.isArray(bonusesData.active_staff)) ? bonusesData.active_staff : [];
+        const q = String(query || '').trim().toLowerCase();
+        const filtered = q
+            ? staffList.filter(s => `${s.employee_code || ''} ${s.name || ''} ${s.block || ''}`.toLowerCase().includes(q))
+            : staffList;
+        sel.innerHTML = filtered.map(s => {
+            const lbl = `${s.employee_code ? s.employee_code + ' - ' : ''}${s.name}${s.block ? ' (' + s.block + ')' : ''}`;
+            const isSel = Number(s.id) === Number(selectedId) ? 'selected' : '';
+            return `<option value="${s.id}" ${isSel}>${escHrmHtml(lbl)}</option>`;
+        }).join('');
+        if (filtered.length > 0 && !filtered.some(s => Number(s.id) === Number(selectedId))) {
+            sel.value = String(filtered[0].id);
+        }
+    }
+
+    window.filterHrmLineStaffSelect = function() {
+        const q = document.getElementById('hrm-line-staff-search')?.value || '';
+        const curId = document.getElementById('hrm-line-staff-select')?.value || '';
+        _renderHrmLineStaffSelectOptions(q, curId);
+        const nextId = document.getElementById('hrm-line-staff-select')?.value;
+        if (nextId && String(nextId) !== String(curId)) {
+            onHrmLineStaffSelectChange(nextId);
+        }
+    };
+
+    window.onHrmLineStaffSelectChange = async function(staffId) {
+        const sid = parseInt(staffId, 10);
+        if (!sid) return;
+        await _populateHrmManualModalForStaff(sid, hrmLineModalFocusType || 'bonus', hrmEditLineTargetMonth || getSelectedMonth());
     };
 
     window.openHrmManualItemsFromPayslip = function(defaultType = 'bonus') {
@@ -2648,6 +2756,9 @@
             closeHrmEditLineModal();
             if (month === getSelectedMonth()) {
                 loadHrmPayroll(month);
+                if (currentSubTab === 'bonuses') {
+                    loadHrmBonuses(month);
+                }
             }
             const payslipModal = document.getElementById('modal-hrm-payslip');
             if (payslipModal && !payslipModal.classList.contains('hidden')) {
@@ -2659,6 +2770,232 @@
             }
         } catch (e) {
             console.error(e);
+        }
+    };
+
+    // ── SUBTAB: THƯỞNG, PHẠT KHÁC & PHỤ CẤP PHÁT SINH ──
+    window.loadHrmBonuses = async function(explicitMonth = '') {
+        const month = explicitMonth || getSelectedMonth();
+        const tbody = document.getElementById('table-hrm-bonuses');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">Đang tải danh sách thưởng / phạt khác / phụ cấp...</td></tr>';
+        try {
+            const res = await fetch(`/api/hrm/bonuses/${month}`);
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-rose-500">${escHrmHtml(err.detail || 'Lỗi tải dữ liệu')}</td></tr>`;
+                return;
+            }
+            bonusesData = await res.json();
+            const totals = bonusesData.totals || {};
+            const fEl = document.getElementById('hrm-bonuses-kpi-fuel');
+            const bEl = document.getElementById('hrm-bonuses-kpi-bonus');
+            const dEl = document.getElementById('hrm-bonuses-kpi-deduction');
+            if (fEl) fEl.textContent = `+${Math.round(totals.fuel || 0).toLocaleString('vi-VN')} đ`;
+            if (bEl) bEl.textContent = `+${Math.round(totals.bonus || 0).toLocaleString('vi-VN')} đ`;
+            if (dEl) dEl.textContent = `-${Math.round(totals.deduction || 0).toLocaleString('vi-VN')} đ`;
+
+            const st = bonusesData.status || 'draft';
+            const badge = document.getElementById('hrm-bonuses-status-badge');
+            if (badge) {
+                if (st === 'paid') {
+                    badge.className = 'px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800';
+                    badge.textContent = 'ĐÃ TRẢ LƯƠNG';
+                } else if (st === 'locked') {
+                    badge.className = 'px-2 py-0.5 rounded-full text-xs font-bold bg-sky-100 text-sky-800';
+                    badge.textContent = 'ĐÃ CHỐT';
+                } else {
+                    badge.className = 'px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800';
+                    badge.textContent = 'TẠM TÍNH';
+                }
+            }
+            const addBtn = document.getElementById('btn-hrm-bonus-add');
+            if (addBtn) addBtn.classList.toggle('hidden', st !== 'draft');
+
+            renderHrmBonusesTable();
+        } catch (e) {
+            if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-rose-500">Lỗi kết nối server</td></tr>';
+        }
+    };
+
+    window.setHrmBonusesTypeFilter = function(type) {
+        hrmBonusesTypeFilter = ['all', 'fuel', 'bonus', 'deduction'].includes(type) ? type : 'all';
+        document.querySelectorAll('[data-hrm-bonus-type]').forEach(btn => {
+            const t = btn.getAttribute('data-hrm-bonus-type');
+            btn.className = t === hrmBonusesTypeFilter
+                ? 'px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-2xs cursor-pointer'
+                : 'px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer';
+        });
+        renderHrmBonusesTable();
+    };
+
+    window.clearHrmBonusesStaffFilter = function() {
+        hrmBonusesStaffFilter = null;
+        renderHrmBonusesTable();
+    };
+
+    window.jumpToHrmBonusesTab = function(staffId, focusType = 'all') {
+        hrmBonusesStaffFilter = staffId ? Number(staffId) : null;
+        hrmBonusesTypeFilter = 'all';
+        document.querySelectorAll('[data-hrm-bonus-type]').forEach(btn => {
+            const t = btn.getAttribute('data-hrm-bonus-type');
+            btn.className = t === 'all'
+                ? 'px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-2xs cursor-pointer'
+                : 'px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer';
+        });
+        const searchEl = document.getElementById('hrm-bonuses-search');
+        if (searchEl) searchEl.value = '';
+        switchHrmSubTab('bonuses');
+    };
+
+    window.renderHrmBonusesTable = function() {
+        const tbody = document.getElementById('table-hrm-bonuses');
+        const tfoot = document.getElementById('table-hrm-bonuses-foot');
+        if (!tbody) return;
+        const data = bonusesData || { status: 'draft', active_staff: [], items: [] };
+        const isDraft = (data.status || 'draft') === 'draft';
+
+        const chip = document.getElementById('hrm-bonuses-staff-chip');
+        const chipLbl = document.getElementById('hrm-bonuses-staff-chip-label');
+        const filteredStaffObj = hrmBonusesStaffFilter
+            ? ((data.active_staff || []).find(s => Number(s.id) === Number(hrmBonusesStaffFilter))
+                || (data.items || []).find(it => Number(it.staff_id) === Number(hrmBonusesStaffFilter)))
+            : null;
+        if (chip && chipLbl) {
+            if (hrmBonusesStaffFilter && filteredStaffObj) {
+                chip.classList.remove('hidden');
+                chipLbl.textContent = `NV: ${filteredStaffObj.employee_code ? filteredStaffObj.employee_code + ' - ' : ''}${filteredStaffObj.name}`;
+            } else {
+                chip.classList.add('hidden');
+            }
+        }
+
+        const q = (document.getElementById('hrm-bonuses-search')?.value || '').trim().toLowerCase();
+        const items = (data.items || []).filter(it => {
+            if (hrmBonusesTypeFilter !== 'all' && it.type !== hrmBonusesTypeFilter) return false;
+            if (hrmBonusesStaffFilter && Number(it.staff_id) !== Number(hrmBonusesStaffFilter)) return false;
+            if (q) {
+                const hay = `${it.employee_code || ''} ${it.name || ''} ${it.block || ''} ${it.label || ''} ${it.manual_note || ''}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        const typeMeta = {
+            fuel: { label: 'Phụ cấp khác', cls: 'bg-sky-50 text-sky-700 border border-sky-200', sign: '+', amtCls: 'text-sky-700' },
+            bonus: { label: 'Thưởng khác', cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200', sign: '+', amtCls: 'text-emerald-700' },
+            deduction: { label: 'Phạt / Trừ khác', cls: 'bg-rose-50 text-rose-700 border border-rose-200', sign: '-', amtCls: 'text-rose-600' },
+        };
+
+        if (items.length === 0) {
+            const targetBtn = (isDraft && hrmBonusesStaffFilter && filteredStaffObj)
+                ? `<div class="mt-2"><button type="button" onclick="openHrmBonusCreateModal(${Number(hrmBonusesStaffFilter)}, 'bonus')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"><i class="ph ph-plus"></i> Thêm khoản cho ${escHrmHtml(filteredStaffObj.name)}</button></div>`
+                : '';
+            tbody.innerHTML = `<tr><td colspan="6" class="p-8 text-center text-slate-400">Chưa có khoản thưởng, phạt khác hoặc phụ cấp phát sinh nào phù hợp trong kỳ này.${targetBtn}</td></tr>`;
+            if (tfoot) tfoot.innerHTML = '';
+            return;
+        }
+
+        let sumFuel = 0, sumBonus = 0, sumDeduct = 0;
+        items.forEach(it => {
+            if (it.type === 'fuel') sumFuel += Number(it.amount || 0);
+            else if (it.type === 'bonus') sumBonus += Number(it.amount || 0);
+            else sumDeduct += Number(it.amount || 0);
+        });
+
+        const renderRow = (it) => {
+            const tm = typeMeta[it.type] || typeMeta.bonus;
+            const actionsHtml = isDraft
+                ? `<div class="inline-flex items-center gap-1.5">
+                        <button type="button" onclick="openHrmManualItemsModal(${it.staff_id}, '${it.type}')" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-sky-100 text-slate-700 hover:text-sky-800 font-bold cursor-pointer" title="Sửa các khoản của nhân viên này"><i class="ph ph-pencil-simple"></i> Sửa</button>
+                        <button type="button" onclick="deleteHrmManualItem(${it.staff_id}, ${it.item_index})" class="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold cursor-pointer" title="Xóa khoản này"><i class="ph ph-trash"></i></button>
+                   </div>`
+                : `<span class="text-slate-400">—</span>`;
+            return `<tr class="hover:bg-slate-50">
+                <td class="p-2.5 whitespace-nowrap">
+                    <span class="font-mono font-bold text-slate-500 mr-1">${escHrmHtml(it.employee_code || '')}</span>
+                    <span class="font-semibold text-slate-800">${escHrmHtml(it.name)}</span>
+                </td>
+                <td class="p-2.5 text-slate-600 whitespace-nowrap">${escHrmHtml(it.block || '')}${it.position ? ' · ' + escHrmHtml(it.position) : ''}</td>
+                <td class="p-2.5 text-center whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-xs font-bold ${tm.cls}">${tm.label}</span></td>
+                <td class="p-2.5 text-slate-800">${escHrmHtml(it.label || '')}</td>
+                <td class="p-2.5 text-right font-mono font-bold ${tm.amtCls} whitespace-nowrap">${tm.sign}${Math.round(it.amount || 0).toLocaleString('vi-VN')} đ</td>
+                <td class="p-2.5 text-center whitespace-nowrap">${actionsHtml}</td>
+            </tr>`;
+        };
+
+        if (hrmSubTableGroupMode === 'grouped') {
+            const groups = new Map();
+            items.forEach(it => {
+                if (!groups.has(it.staff_id)) {
+                    groups.set(it.staff_id, { staff_id: it.staff_id, employee_code: it.employee_code, name: it.name, block: it.block, rows: [], net: 0 });
+                }
+                const g = groups.get(it.staff_id);
+                g.rows.push(it);
+                g.net += (it.type === 'deduction' ? -Number(it.amount || 0) : Number(it.amount || 0));
+            });
+            const htmlParts = [];
+            groups.forEach(g => {
+                const netSign = g.net >= 0 ? '+' : '-';
+                const netCls = g.net >= 0 ? 'text-emerald-700' : 'text-rose-600';
+                const addStaffBtn = isDraft
+                    ? `<button type="button" onclick="openHrmManualItemsModal(${g.staff_id}, 'bonus')" class="px-2 py-0.5 rounded bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold cursor-pointer">+ Thêm / Sửa</button>`
+                    : '';
+                htmlParts.push(`<tr class="bg-slate-100/80 border-t border-slate-200">
+                    <td colspan="4" class="px-2.5 py-1.5 font-bold text-slate-800">
+                        <span class="font-mono text-slate-500 mr-1">${escHrmHtml(g.employee_code || '')}</span>${escHrmHtml(g.name)}
+                        <span class="ml-2 text-slate-500 font-normal">(${g.rows.length} khoản)</span>
+                    </td>
+                    <td class="px-2.5 py-1.5 text-right font-mono font-bold ${netCls} whitespace-nowrap">Tác động: ${netSign}${Math.round(Math.abs(g.net)).toLocaleString('vi-VN')} đ</td>
+                    <td class="px-2.5 py-1.5 text-center">${addStaffBtn}</td>
+                </tr>`);
+                g.rows.forEach(r => htmlParts.push(renderRow(r)));
+            });
+            tbody.innerHTML = htmlParts.join('');
+        } else {
+            tbody.innerHTML = items.map(renderRow).join('');
+        }
+
+        if (tfoot) {
+            const netAll = sumFuel + sumBonus - sumDeduct;
+            const netSign = netAll >= 0 ? '+' : '-';
+            const netCls = netAll >= 0 ? 'text-emerald-700' : 'text-rose-600';
+            tfoot.innerHTML = `<tr>
+                <td colspan="4" class="p-2.5 text-slate-700">TỔNG (${items.length} khoản): PC khác <span class="font-mono text-sky-700">+${Math.round(sumFuel).toLocaleString('vi-VN')}đ</span> · Thưởng khác <span class="font-mono text-emerald-700">+${Math.round(sumBonus).toLocaleString('vi-VN')}đ</span> · Phạt/Trừ khác <span class="font-mono text-rose-600">-${Math.round(sumDeduct).toLocaleString('vi-VN')}đ</span></td>
+                <td class="p-2.5 text-right font-mono ${netCls} whitespace-nowrap">${netSign}${Math.round(Math.abs(netAll)).toLocaleString('vi-VN')} đ</td>
+                <td class="p-2.5"></td>
+            </tr>`;
+        }
+    };
+
+    window.deleteHrmManualItem = async function(staffId, itemIndex) {
+        const month = getSelectedMonth();
+        const staffItems = ((bonusesData && bonusesData.items) || []).filter(it => Number(it.staff_id) === Number(staffId));
+        const target = staffItems.find(it => Number(it.item_index) === Number(itemIndex));
+        if (!target) return;
+        const ok = await (window.confirmAction
+            ? window.confirmAction(`Xóa khoản "${target.label}" (${Math.round(target.amount).toLocaleString('vi-VN')} đ) của ${target.name}?`)
+            : Promise.resolve(confirm(`Xóa khoản "${target.label}" (${Math.round(target.amount).toLocaleString('vi-VN')} đ) của ${target.name}?`)));
+        if (!ok) return;
+
+        const remaining = staffItems
+            .filter(it => Number(it.item_index) !== Number(itemIndex))
+            .map(it => ({ type: it.type, label: it.label, amount: Number(it.amount) }));
+        try {
+            const res = await fetch(`/api/hrm/payroll/${month}/lines/${staffId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ manual_items: remaining, manual_note: '' })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                if (window.showToast) window.showToast(data.detail || 'Lỗi xóa khoản', 'error');
+                return;
+            }
+            if (window.showToast) window.showToast('Đã xóa khoản & tính lại bảng lương!', 'success');
+            loadHrmBonuses(month);
+            loadHrmPayroll(month);
+        } catch (e) {
+            if (window.showToast) window.showToast('Lỗi kết nối server', 'error');
         }
     };
 

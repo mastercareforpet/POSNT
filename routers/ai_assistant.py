@@ -74,7 +74,7 @@ def get_ai_config(user=Depends(get_optional_user)):
         "model": cfg.get("gemini_model", "gemini-2.5-flash")
     }
 
-@router.post("/test-key")
+@router.post("/test-key", dependencies=[Depends(require_role("owner"))])
 async def test_ai_key(req: AIConfigRequest):
     key = (req.gemini_api_key or "").strip()
     model = (req.gemini_model or "gemini-2.5-flash").strip()
@@ -115,7 +115,7 @@ async def test_ai_key(req: AIConfigRequest):
     
     raise HTTPException(status_code=400, detail=last_err)
 
-@router.post("/config")
+@router.post("/config", dependencies=[Depends(require_role("owner"))])
 def update_ai_config(req: AIConfigRequest):
     key = (req.gemini_api_key or "").strip()
     model = (req.gemini_model or "gemini-2.5-flash").strip()

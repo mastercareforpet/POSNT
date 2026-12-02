@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends
 from fastapi.responses import Response
 from typing import Optional, List
 import io
@@ -7,10 +7,13 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 from pydantic import BaseModel
 from database import get_db
+from dependencies import require_any_permission
 from schemas import BOMSetRequest, IngredientBOMSetRequest
 from logger_config import get_module_logger
 
 logger = get_module_logger("bom")
+
+_BOM_PERM = [Depends(require_any_permission("inventory.manage", "oem.manage"))]
 
 router = APIRouter(tags=["BOM & Costing"])
 
@@ -212,7 +215,7 @@ def get_ingredient_bom(ingredient_id: int):
     conn.close()
     return {"parent_ingredient_id": ingredient_id, "items": rows}
 
-@router.post("/api/ingredients/{ingredient_id}/bom")
+@router.post("/api/ingredients/{ingredient_id}/bom", dependencies=_BOM_PERM)
 def set_ingredient_bom(ingredient_id: int, req: IngredientBOMSetRequest):
     conn = get_db()
     cur = conn.cursor()
@@ -231,7 +234,7 @@ def set_ingredient_bom(ingredient_id: int, req: IngredientBOMSetRequest):
     conn.close()
     return {"success": True, "parent_ingredient_id": ingredient_id}
 
-@router.post("/api/products/{product_id}/bom")
+@router.post("/api/products/{product_id}/bom", dependencies=_BOM_PERM)
 def set_product_bom(product_id: int, req: BOMSetRequest):
     conn = get_db()
     cur = conn.cursor()
@@ -259,7 +262,7 @@ def set_product_bom(product_id: int, req: BOMSetRequest):
     conn.close()
     return result
 
-@router.put("/api/products/{product_id}/bom/{ingredient_id}")
+@router.put("/api/products/{product_id}/bom/{ingredient_id}", dependencies=_BOM_PERM)
 def update_single_bom_item(product_id: int, ingredient_id: int, req: BOMSingleItemUpdate):
     conn = get_db()
     cur = conn.cursor()
@@ -281,7 +284,7 @@ def update_single_bom_item(product_id: int, ingredient_id: int, req: BOMSingleIt
     conn.close()
     return result
 
-@router.post("/api/products/{product_id}/bom/clone-from/{source_product_id}")
+@router.post("/api/products/{product_id}/bom/clone-from/{source_product_id}", dependencies=_BOM_PERM)
 def clone_product_bom(product_id: int, source_product_id: int):
     if product_id == source_product_id:
         raise HTTPException(status_code=400, detail="Không thể sao chép BOM từ chính sản phẩm này!")
@@ -315,8 +318,8 @@ def clone_product_bom(product_id: int, source_product_id: int):
     conn.close()
     return result
 
-@router.get("/api/bom/export-excel")
-@router.get("/api/bom/export")
+@router.get("/api/bom/export-excel", dependencies=_BOM_PERM)
+@router.get("/api/bom/export", dependencies=_BOM_PERM)
 def export_bom(product_id: Optional[int] = None):
     conn = get_db()
     cur = conn.cursor()
@@ -462,8 +465,8 @@ def get_bom_template_excel():
         headers={"Content-Disposition": 'attachment; filename="Mau_Import_BOM.xlsx"'}
     )
 
-@router.post("/api/bom/import-excel")
-@router.post("/api/bom/import")
+@router.post("/api/bom/import-excel", dependencies=_BOM_PERM)
+@router.post("/api/bom/import", dependencies=_BOM_PERM)
 async def import_bom_excel(file: UploadFile = File(...)):
     content = await file.read()
     if not content:
@@ -607,7 +610,7 @@ async def import_bom_excel(file: UploadFile = File(...)):
         "errors": errors
     }
 
-@router.post("/api/products/{product_id}/recalculate-cost")
+@router.post("/api/products/{product_id}/recalculate-cost", dependencies=_BOM_PERM)
 def recalculate_cost(product_id: int):
     conn = get_db()
     result = calculate_product_cost_internal(product_id, conn)

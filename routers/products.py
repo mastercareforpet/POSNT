@@ -714,7 +714,7 @@ def toggle_bom_requirement(product_id: int, requires_bom: int = 1, user=Depends(
         conn.close()
     return {"status": "ok", "product_id": product_id, "requires_bom": requires_bom}
 
-@router.post("/bulk-status")
+@router.post("/bulk-status", dependencies=[Depends(require_permission("inventory.manage"))])
 def bulk_update_product_status(req: ProductBulkStatusIn):
     if not req.product_ids:
         return {"status": "ok", "updated_count": 0}
@@ -931,7 +931,7 @@ def clear_all_products_api(user=Depends(require_role("owner"))):
     conn.close()
     return {"status": "ok", "message": "Đã xóa sạch toàn bộ hàng hóa. Bạn có thể import file mới ngay bây giờ."}
 
-@router.post("/{product_id}/restore")
+@router.post("/{product_id}/restore", dependencies=[Depends(require_permission("inventory.manage"))])
 def restore_product(product_id: int):
     """Bỏ ẩn / Khôi phục sản phẩm"""
     conn = get_db()
@@ -945,7 +945,7 @@ def restore_product(product_id: int):
     conn.close()
     return {"status": "ok"}
 
-@router.post("/{ingredient_id}/convert-to-product")
+@router.post("/{ingredient_id}/convert-to-product", dependencies=[Depends(require_permission("inventory.manage"))])
 def convert_ingredient_to_product(ingredient_id: int):
     """
     Chuyển đổi một Nguyên Vật Liệu sang Hàng Hóa (thành phẩm bán):
@@ -1025,7 +1025,7 @@ def convert_ingredient_to_product(ingredient_id: int):
     conn.close()
     return {"status": "ok", "message": f"Đã chuyển đổi thành công '{ing['name']}' thành Hàng Hóa!"}
 
-@router.post("/{product_id}/convert-to-ingredient")
+@router.post("/{product_id}/convert-to-ingredient", dependencies=[Depends(require_permission("inventory.manage"))])
 def convert_product_to_ingredient(product_id: int):
     """
     Chuyển đổi một Hàng Hóa (thành phẩm) sang Nguyên Vật Liệu:
@@ -1131,7 +1131,7 @@ def list_item_units(item_id: int, item_type: str = "product"):
     }
 
 
-@router.put("/{item_id}/units")
+@router.put("/{item_id}/units", dependencies=[Depends(require_permission("inventory.manage"))])
 def save_item_units(item_id: int, payload: dict, item_type: str = "product"):
     """Ghi đè toàn bộ danh sách đơn vị quy đổi của 1 mặt hàng.
     payload = {"units": [{"unit_name": "Thùng", "ratio": 16, "sell_price": 0, "is_default_sale": 0}]}"""

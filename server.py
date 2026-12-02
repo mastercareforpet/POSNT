@@ -111,11 +111,29 @@ if os.environ.get("POS_DB_BACKEND") == "do_fake":
     import do_db as _do_db
     _do_db.install_fastapi_transaction_patch()
 
-app = FastAPI(title="POS KiotViet Offline")
+_IS_CLOUDFLARE = os.environ.get("POS_RUNTIME") == "cloudflare"
+app = FastAPI(
+    title="POS KiotViet Offline",
+    docs_url=None if _IS_CLOUDFLARE else "/docs",
+    redoc_url=None if _IS_CLOUDFLARE else "/redoc",
+    openapi_url=None if _IS_CLOUDFLARE else "/openapi.json",
+)
+
+_DEFAULT_CORS_ORIGINS = [
+    "https://mcare.mastercareforpet.com",
+    "https://petnt.mastercareforpet.com",
+    "https://mcarepet.vercel.app",
+    "https://petnt.vercel.app",
+    "http://127.0.0.1:8998",
+    "http://localhost:8998",
+    "http://127.0.0.1:8997",
+    "http://localhost:8997",
+]
+_EXTRA_CORS = [o.strip() for o in (os.environ.get("POS_CORS_ORIGINS") or "").split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_DEFAULT_CORS_ORIGINS + _EXTRA_CORS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -665,19 +683,22 @@ def pos_mobile_page():
 @app.get("/server-status", response_class=HTMLResponse, include_in_schema=False)
 def local_server_status_page(request: Request):
     """Bảng điều khiển máy chủ cục bộ mở trên trình duyệt thay cho cửa sổ CMD đen.
-    Cho phép máy nội bộ / LAN / Tailnet xem trực tiếp; chặn truy cập ẩn danh qua proxy công khai (X-Forwarded-For).
+    Chỉ hoạt động trên máy chủ local/LAN/Tailnet; không tin header X-Forwarded-For do client gửi lên.
     """
+    if _IS_CLOUDFLARE:
+        raise HTTPException(status_code=404, detail="Not Found")
     import ipaddress
     from fastapi.responses import RedirectResponse
     from services.server_status_service import collect_server_overview, render_local_server_status_html
 
-    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    effective_ip = xff or ((request.client.host if request.client else "") or "")
-    allowed = effective_ip in ("127.0.0.1", "::1", "localhost", "testclient", "")
+    # Nếu đi qua reverse proxy công khai có X-Forwarded-For thì chặn luôn (chống giả mạo 127.0.0.1)
+    if request.headers.get("x-forwarded-for") or request.headers.get("cf-connecting-ip"):
+        return RedirectResponse(url="/", status_code=302)
+    effective_ip = (request.client.host if request.client else "") or ""
+    allowed = effective_ip in ("127.0.0.1", "::1", "localhost", "testclient")
     if not allowed:
         try:
             ip_obj = ipaddress.ip_address(effective_ip)
-            # Cho phép mạng LAN nội bộ (192.168.x.x, 10.x.x.x) và mạng riêng Tailnet (100.64.0.0/10)
             allowed = ip_obj.is_loopback or ip_obj.is_private or (ip_obj in ipaddress.ip_network("100.64.0.0/10"))
         except ValueError:
             allowed = False
@@ -690,7 +711,9 @@ def local_server_status_page(request: Request):
 
 @app.get("/project-map", response_class=HTMLResponse, include_in_schema=False)
 @app.get("/roadmap", response_class=HTMLResponse, include_in_schema=False)
-def project_map_page():
+def project_map_page(user=Depends(require_role("owner"))):
+    if _IS_CLOUDFLARE:
+        raise HTTPException(status_code=404, detail="Not Found")
     map_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ai", "MAP.html")
     if os.path.exists(map_path):
         with open(map_path, "r", encoding="utf-8") as f:

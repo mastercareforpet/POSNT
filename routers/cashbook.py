@@ -10,7 +10,7 @@ from schemas import (
     CashbookCategoryCreate, CashbookCategoryUpdate
 )
 from logger_config import get_module_logger
-from dependencies import get_current_user, get_optional_user, require_role, require_permission
+from dependencies import get_current_user, get_optional_user, require_role, require_permission, require_any_permission
 
 logger = get_module_logger("cashbook")
 
@@ -288,7 +288,7 @@ def _build_cashbook_filter_sql(
     return " AND ".join(where_clauses), params
 
 
-@router.get("/api/cashbook")
+@router.get("/api/cashbook", dependencies=[Depends(require_any_permission("cashbook.manage", "reports.view"))])
 def list_cashbook(
     type: Optional[str] = None,
     account_id: Optional[int] = None,
@@ -335,7 +335,7 @@ def list_cashbook(
     return rows
 
 
-@router.get("/api/cashbook/export-excel")
+@router.get("/api/cashbook/export-excel", dependencies=[Depends(require_any_permission("cashbook.manage", "reports.view"))])
 def export_cashbook_excel(
     type: Optional[str] = None,
     account_id: Optional[int] = None,
@@ -1010,7 +1010,7 @@ def delete_cashbook_category(cat_id: int, user=Depends(require_permission("cashb
     return {"status": "ok", "message": f"Đã xóa hạng mục '{cat['name']}'"}
 
 # --- Báo Cáo Tổng Hợp ---
-@router.get("/api/reports/summary")
+@router.get("/api/reports/summary", dependencies=[Depends(require_permission("reports.view"))])
 def report_summary():
     conn = get_db()
     cur = conn.cursor()
@@ -1041,7 +1041,7 @@ def report_summary():
 # ====================================================
 # BÁO CÁO KINH DOANH ĐA CHIỀU & VISUAL ANALYTICS API
 # ====================================================
-@router.get("/api/reports/analytics")
+@router.get("/api/reports/analytics", dependencies=[Depends(require_permission("reports.view"))])
 def get_reports_analytics(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -1613,7 +1613,7 @@ def get_reports_analytics(
         "top_products": top_products
     }
 
-@router.get("/api/reports/export-excel")
+@router.get("/api/reports/export-excel", dependencies=[Depends(require_permission("reports.view"))])
 def export_reports_excel(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,

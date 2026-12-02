@@ -318,6 +318,9 @@ def update_profile(staff_id: int, body: ProfileIn, user=Depends(require_permissi
             data[f] = (data[f] or "").strip() or None
     if "is_active" in data and data["is_active"] is None:
         data.pop("is_active")
+    if "leave_date" in data and data["leave_date"] and "is_active" not in data:
+        if data["leave_date"] <= date.today().isoformat():
+            data["is_active"] = 0
     if not data:
         raise HTTPException(400, "Không có trường nào để cập nhật")
     conn = get_db(); cur = conn.cursor()
@@ -708,11 +711,18 @@ async def import_attendance(file: UploadFile = File(...), user=Depends(require_p
         if ps.month_status(cur, row["work_date"].year, row["work_date"].month) != "draft":
             locked += 1
             continue
-        cur.execute("SELECT source FROM staff_attendance WHERE staff_id=? AND work_date=?", (sid, row["work_date"].isoformat()))
+        cur.execute("SELECT source, punches, leave_type FROM staff_attendance WHERE staff_id=? AND work_date=?", (sid, row["work_date"].isoformat()))
         ex = cur.fetchone()
         if ex and ex["source"] == "manual":
-            skipped_manual += 1
-            continue
+            try:
+                ex_punches = json.loads(ex["punches"] or "[]")
+            except Exception:
+                ex_punches = []
+            # Chỉ giữ nguyên nếu là ngày sửa tay ĐÃ CÓ punches thật hoặc OFF cả ngày;
+            # ngày chỉ có đơn Xin Off nửa ngày (punches rỗng) vẫn nạp giờ máy vân tay và giữ nguyên leave_type/waive
+            if ex_punches or ex["leave_type"] == "off":
+                skipped_manual += 1
+                continue
         cur.execute("""INSERT INTO staff_attendance (staff_id, work_date, punches, source, updated_by, updated_at)
                        VALUES (?, ?, ?, 'device', ?, CURRENT_TIMESTAMP)
                        ON CONFLICT(staff_id, work_date) DO UPDATE SET punches=excluded.punches, updated_by=excluded.updated_by, updated_at=CURRENT_TIMESTAMP""",
@@ -731,7 +741,7 @@ def attendance_grid(month: str = Query(...), user=Depends(require_permission(PER
     conn = get_db(); cur = conn.cursor()
     rules, blocks = ps.load_rules(cur), ps.load_blocks(cur)
     out = []
-    for s in ps.payroll_staff(cur, first):
+    for s in ps.payroll_staff(cur, first, last):
         block = blocks.get(s["work_block_id"])
         days = [ps.day_to_dict(d) for d in ps.build_days(cur, s, block, rules, first, last, date.today())] if block else []
         cur.execute("SELECT work_date, punches, leave_type, waive, note, source FROM staff_attendance WHERE staff_id=? AND work_date BETWEEN ? AND ?",
@@ -1137,7 +1147,7 @@ def create_or_update_leave(l: LeaveIn, user=Depends(require_permission(PERM))):
     else:
         cur.execute("""
             INSERT INTO staff_attendance (staff_id, work_date, punches, leave_type, waive, note, source, updated_by, updated_at)
-            VALUES (?, ?, '[]', ?, 1, ?, 'manual', ?, CURRENT_TIMESTAMP)
+            VALUES (?, ?, '[]', ?, 1, ?, 'device', ?, CURRENT_TIMESTAMP)
         """, (l.staff_id, d, l.leave_type, l.reason or "", _uname(user)))
 
     conn.commit()
@@ -1245,7 +1255,7 @@ def sync_leaves_from_sheets(user=Depends(require_permission(PERM))):
 
         cur.execute("""
             INSERT INTO staff_attendance (staff_id, work_date, punches, leave_type, waive, note, source, updated_by, updated_at)
-            VALUES (?, ?, '[]', ?, 1, ?, 'manual', 'Google Sheet', CURRENT_TIMESTAMP)
+            VALUES (?, ?, '[]', ?, 1, ?, 'device', 'Google Sheet', CURRENT_TIMESTAMP)
             ON CONFLICT(staff_id, work_date) DO UPDATE SET
                 leave_type = excluded.leave_type,
                 waive = 1,
@@ -2148,6 +2158,92 @@ def sync_unlinked_spa_workers(body: dict, user=Depends(require_permission(PERM))
     conn.commit()
     conn.close()
     return {"status": "ok", "created": created, "message": f"Đã đồng bộ {created} thợ Spa vào Bộ phận Spa & Grooming!"}
+
+
+# ── Thưởng, Phạt Khác & Phụ Cấp Phát Sinh (Tab riêng) ──
+@router.get("/bonuses/{month}")
+def get_hrm_bonuses(month: str, user=Depends(require_permission(PERM))):
+    """Trả về toàn bộ khoản Thưởng khác, Phạt/Trừ khác, Phụ cấp khác (fuel_other/bonus_other/deduction_other)
+    của kỳ lương cùng danh sách NV làm việc trong kỳ để thao tác tập trung ở tab riêng."""
+    y, m, first, last = ps.parse_month(month)
+    conn = get_db(); cur = conn.cursor()
+    try:
+        blocks = ps.load_blocks(cur)
+        staff_rows = ps.payroll_staff(cur, first, last)
+        active_staff = []
+        staff_map = {}
+        for s in staff_rows:
+            sd = dict(s)
+            blk = blocks.get(sd.get("work_block_id"))
+            info = {
+                "id": sd["id"],
+                "name": sd["name"] or "",
+                "employee_code": sd.get("employee_code") or "",
+                "position": sd.get("position") or "",
+                "block": blk.name if blk else "",
+            }
+            active_staff.append(info)
+            staff_map[sd["id"]] = info
+
+        period_data = ps.get_period(cur, month)
+        items = []
+        fuel_total = 0.0
+        bonus_total = 0.0
+        deduction_total = 0.0
+        lines_by_staff = {}
+
+        for line in (period_data.get("lines") or []):
+            sid = line.get("staff_id")
+            if sid is None:
+                continue
+            lines_by_staff[sid] = line
+            s_info = staff_map.get(sid) or {
+                "id": sid,
+                "name": line.get("name") or "",
+                "employee_code": line.get("employee_code") or "",
+                "position": line.get("position") or "",
+                "block": line.get("block") or "",
+            }
+            m_items = line.get("manual_items") or []
+            for idx, it in enumerate(m_items):
+                t = it.get("type") or "bonus"
+                amt = float(it.get("amount") or 0)
+                if amt <= 0:
+                    continue
+                if t == "fuel":
+                    fuel_total += amt
+                elif t == "bonus":
+                    bonus_total += amt
+                elif t == "deduction":
+                    deduction_total += amt
+                items.append({
+                    "staff_id": sid,
+                    "employee_code": s_info["employee_code"],
+                    "name": s_info["name"],
+                    "position": s_info["position"],
+                    "block": s_info["block"],
+                    "item_index": idx,
+                    "type": t,
+                    "label": it.get("label") or "",
+                    "amount": amt,
+                    "manual_note": line.get("manual_note") or "",
+                })
+
+        return {
+            "month": month,
+            "status": period_data.get("status") or "draft",
+            "active_staff": active_staff,
+            "items": items,
+            "totals": {
+                "fuel": fuel_total,
+                "bonus": bonus_total,
+                "deduction": deduction_total,
+                "net_impact": fuel_total + bonus_total - deduction_total,
+                "count": len(items),
+            },
+        }
+    finally:
+        conn.close()
 
 
 # ── Bảng lương ──

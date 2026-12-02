@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Tab Thưởng, Phạt &amp; Phụ Cấp — POS PetCare HRM</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .page { max-width: 1220px; margin: 20px auto; padding: 0 16px 40px; }
+    .demo-banner {
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      color: #312e81;
+      padding: 10px 14px;
+      border-radius: 12px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .header-card { padding: 14px 16px; margin-bottom: 12px; }
+    .header-top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .app-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: #d1fae5; color: #047857;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 14px;
+    }
+    .title { font-size: 16px; font-weight: 700; color: #0f172a; margin: 0; }
+    .subtitle { font-size: 12px; color: #64748b; margin: 2px 0 0; }
+    .period-row {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      border: 1px solid #cbd5e1; background: #fff; color: #334155;
+    }
+    .pill-active { background: #0284c7; border-color: #0284c7; color: #fff; }
+    .tabs-bar {
+      display: flex; flex-wrap: wrap; gap: 4px;
+      background: #f1f5f9; padding: 4px; border-radius: 10px;
+    }
+    .tab-btn {
+      border: none; background: transparent; color: #475569;
+      padding: 6px 12px; border-radius: 7px; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: all 0.12s;
+    }
+    .tab-btn:hover { color: #0f172a; }
+    .tab-btn.active {
+      background: #ffffff; color: #047857; font-weight: 700;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+    .tab-btn.new-highlight { position: relative; }
+    .badge-new {
+      background: #10b981; color: #fff; font-size: 10px; font-weight: 700;
+      padding: 1px 5px; border-radius: 99px; margin-left: 4px;
+    }
+    .tab-btn.disabled { opacity: 0.5; cursor: default; }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 720px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .kpi-card {
+      background: #ffffff; border-radius: 12px; padding: 13px 16px;
+      display: flex; align-items: center; justify-content: space-between;
+      border: 1px solid #e2e8f0;
+    }
+    .kpi-fuel { border-color: #bae6fd; }
+    .kpi-bonus { border-color: #a7f3d0; }
+    .kpi-deduct { border-color: #fecdd3; }
+    .kpi-label { font-size: 12px; font-weight: 600; color: #64748b; }
+    .kpi-val { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; font-weight: 800; margin-top: 3px; }
+    .kpi-icon {
+      width: 34px; height: 34px; border-radius: 9px;
+      display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px;
+    }
+    .text-sky { color: #0369a1; }
+    .text-emerald { color: #047857; }
+    .text-rose { color: #e11d48; }
+    .text-slate { color: #475569; }
+    .bg-sky-soft { background: #e0f2fe; color: #0369a1; }
+    .bg-emerald-soft { background: #d1fae5; color: #047857; }
+    .bg-rose-soft { background: #ffe4e6; color: #e11d48; }
+
+    .toolbar {
+      padding: 12px 14px; margin-bottom: 12px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .toolbar-left, .toolbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    input[type="text"], select {
+      border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 10px;
+      font-size: 12px; color: #0f172a; background: #fff; outline: none;
+    }
+    input[type="text"]:focus, select:focus { border-color: #059669; box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.12); }
+    .seg {
+      display: inline-flex; background: #f1f5f9; border: 1px solid #e2e8f0;
+      padding: 2px; border-radius: 8px; gap: 2px;
+    }
+    .seg button {
+      border: none; background: transparent; color: #475569;
+      padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .seg button.active { background: #ffffff; color: #0f172a; box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    .seg button.active-sky { background: #0284c7; color: #ffffff; }
+    .btn {
+      border: 1px solid #cbd5e1; background: #fff; color: #334155;
+      padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .btn:hover { background: #f8fafc; }
+    .btn-primary { background: #059669; border-color: #059669; color: #ffffff; }
+    .btn-primary:hover { background: #047857; }
+    .btn-sm { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
+    .btn-danger-soft { background: #fff1f2; border-color: #fecdd3; color: #e11d48; }
+    .btn-danger-soft:hover { background: #ffe4e6; }
+    .status-draft {
+      background: #fef3c7; color: #92400e; padding: 3px 9px;
+      border-radius: 99px; font-size: 11px; font-weight: 800;
+    }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3;
+      padding: 4px 9px; border-radius: 8px; font-size: 12px; font-weight: 700;
+    }
+    .chip button {
+      border: none; background: transparent; color: #4f46e5; font-weight: 800; cursor: pointer; font-size: 14px; line-height: 1;
+    }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    thead th {
+      background: #f8fafc; color: #475569; font-weight: 700; text-transform: uppercase; font-size: 11px;
+      padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; white-space: nowrap;
+    }
+    tbody td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; }
+    tbody tr:hover { background: #f8fafc; }
+    tr.group-row { background: #f1f5f9; }
+    tr.group-row td { padding: 7px 12px; border-top: 1px solid #e2e8f0; font-weight: 700; }
+    tfoot td {
+      background: #f1f5f9; border-top: 2px solid #cbd5e1;
+      padding: 10px 12px; font-weight: 700; color: #0f172a;
+    }
+    .num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; white-space: nowrap; }
+    .center { text-align: center; }
+    .tag {
+      display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap;
+    }
+    .tag-fuel { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
+    .tag-bonus { background: #d1fae5; color: #047857; border: 1px solid #a7f3d0; }
+    .tag-deduction { background: #ffe4e6; color: #e11d48; border: 1px solid #fecdd3; }
+    .jump-cell { cursor: pointer; text-decoration: underline dotted; }
+    .jump-cell:hover { background: #ecfdf5; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #ffffff; border-radius: 16px; width: 100%; max-width: 600px;
+      padding: 20px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    }
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 14px;
+    }
+    .modal-title { font-size: 14px; font-weight: 800; color: #0f172a; margin: 0; }
+    .picker-box {
+      background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 10px;
+      padding: 10px 12px; margin-bottom: 12px;
+    }
+    .item-row {
+      display: grid; grid-template-columns: 150px 1fr 125px 28px; gap: 8px; align-items: center;
+      margin-bottom: 8px;
+    }
+    .modal-sums {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+      background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;
+      padding: 10px; text-align: center; margin: 12px 0;
+    }
+    .modal-foot { display: flex; gap: 8px; border-top: 1px solid #e2e8f0; padding-top: 12px; }
+    .modal-foot .btn { flex: 1; padding: 9px 12px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="demo-banner">
+      <div><strong>DEMO TƯƠNG TÁC (Chưa deploy lên Cloudflare):</strong> Anh có thể bấm thử chuyển qua lại giữa <strong>Bảng Lương</strong> và tab mới <strong>Thưởng, Phạt &amp; PC</strong>, bấm vào số trên Bảng Lương để nhảy lọc theo NV, hoặc bấm <strong>+ Thêm Thưởng / Phạt / PC</strong> để thử thao tác thật.</div>
+      <div>Dữ liệu minh họa: <strong>Tháng 11/2026 (13 NV đang làm việc)</strong></div>
+    </div>
+
+    <div class="card header-card">
+      <div class="header-top">
+        <div class="app-icon">HR</div>
+        <div>
+          <h1 class="title">Quản Lý Chấm Công &amp; Bảng Lương</h1>
+          <p class="subtitle">Khối làm việc, log vân tay, tính lương 4 tầng và xuất phiếu lương</p>
+        </div>
+      </div>
+      <div class="period-row">
+        <span class="pill">Tháng này</span>
+        <span class="pill pill-active">Tháng trước (11/2026)</span>
+        <span class="pill">01/11/2026 → 30/11/2026</span>
+      </div>
+      <div class="tabs-bar">
+        <button id="tab-btn-payroll" class="tab-btn" onclick="switchTab('payroll')">Bảng Lương</button>
+        <button class="tab-btn disabled" disabled>Hoa Hồng &amp; Tip</button>
+        <button class="tab-btn disabled" disabled>Chấm Công</button>
+        <button class="tab-btn disabled" disabled>Xin Off</button>
+        <button class="tab-btn disabled" disabled>Tăng Ca</button>
+        <button class="tab-btn disabled" disabled>Tạm Ứng</button>
+        <button id="tab-btn-bonuses" class="tab-btn active new-highlight" onclick="switchTab('bonuses')">Thưởng, Phạt &amp; PC <span class="badge-new">MỚI</span></button>
+        <button class="tab-btn disabled" disabled>Điều Chỉnh Lương</button>
+        <button class="tab-btn disabled" disabled>Nhân Sự (13 đang làm)</button>
+        <button class="tab-btn disabled" disabled>Cài Đặt</button>
+      </div>
+    </div>
+
+    <!-- TAB MỚI: THƯỞNG, PHẠT & PHỤ CẤP -->
+    <div id="pane-bonuses">
+      <div class="kpi-grid">
+        <div class="kpi-card kpi-fuel">
+          <div>
+            <div class="kpi-label">Tổng Phụ Cấp Khác (+)</div>
+            <div id="kpi-fuel" class="kpi-val text-sky">+0 đ</div>
+          </div>
+          <div class="kpi-icon bg-sky-soft">PC</div>
+        </div>
+        <div class="kpi-card kpi-bonus">
+          <div>
+            <div class="kpi-label">Tổng Thưởng Khác (+)</div>
+            <div id="kpi-bonus" class="kpi-val text-emerald">+0 đ</div>
+          </div>
+          <div class="kpi-icon bg-emerald-soft">+</div>
+        </div>
+        <div class="kpi-card kpi-deduct">
+          <div>
+            <div class="kpi-label">Tổng Phạt / Trừ Khác (-)</div>
+            <div id="kpi-deduct" class="kpi-val text-rose">-0 đ</div>
+          </div>
+          <div class="kpi-icon bg-rose-soft">-</div>
+        </div>
+      </div>
+
+      <div class="card toolbar">
+        <div class="toolbar-left">
+          <input id="search-input" type="text" placeholder="Tìm theo tên, mã NV, nội dung..." oninput="renderBonuses()" style="width:210px;" />
+          <div class="seg" id="type-filter-seg">
+            <button data-t="all" class="active" onclick="setTypeFilter('all')">Tất cả</button>
+            <button data-t="fuel" onclick="setTypeFilter('fuel')">Phụ cấp khác</button>
+            <button data-t="bonus" onclick="setTypeFilter('bonus')">Thưởng khác</button>
+            <button data-t="deduction" onclick="setTypeFilter('deduction')">Phạt / Trừ khác</button>
+          </div>
+          <span id="staff-filter-chip" class="chip hidden">
+            <span id="staff-filter-label"></span>
+            <button onclick="clearStaffFilter()" title="Bỏ lọc NV">&times;</button>
+          </span>
+          <div class="seg" id="group-mode-seg">
+            <button data-g="grouped" class="active-sky" onclick="setGroupMode('grouped')">Nhóm theo NV</button>
+            <button data-g="flat" onclick="setGroupMode('flat')">Danh sách phẳng</button>
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <span class="status-draft">TẠM TÍNH</span>
+          <button class="btn btn-primary" onclick="openModal(null)">+ Thêm Thưởng / Phạt / PC</button>
+        </div>
+      </div>
+
+      <div class="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mã &amp; Họ Tên Nhân Viên</th>
+              <th>Khối / Chức Vụ</th>
+              <th class="center">Loại Khoản</th>
+              <th>Nội Dung / Lý Do</th>
+              <th class="num">Số Tiền</th>
+              <th class="center">Thao Tác</th>
+            </tr>
+          </thead>
+          <tbody id="bonuses-tbody"></tbody>
+          <tfoot id="bonuses-tfoot"></tfoot>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB BẢNG LƯƠNG (ĐỐI CHIẾU SAU KHI TÁCH) -->
+    <div id="pane-payroll" class="hidden">
+      <div class="card toolbar">
+        <div class="toolbar-left">
+          <span class="status-draft">TẠM TÍNH</span>
+          <span class="text-slate">3 cột <strong>PC Xăng/Khác</strong>, <strong>Thưởng khác</strong>, <strong>Trừ khác</strong> đã bỏ nút sửa trực tiếp — bấm vào số bất kỳ để nhảy sang tab <strong>Thưởng, Phạt &amp; PC</strong> lọc sẵn nhân viên đó.</span>
+        </div>
+        <div class="toolbar-right">
+          <strong class="text-emerald">Tổng: 13 NV đang làm việc (đã loại NV18 đã nghỉ việc)</strong>
+        </div>
+      </div>
+      <div class="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mã NV</th>
+              <th>Họ và Tên</th>
+              <th class="center">Tổng công</th>
+              <th class="num">Lương ngày công</th>
+              <th class="num">PC Xăng/Khác</th>
+              <th class="num">Thưởng SN</th>
+              <th class="num">Thưởng khác</th>
+              <th class="num">Phạt CC</th>
+              <th class="num">Trừ khác</th>
+              <th class="num">Thực Lãnh</th>
+            </tr>
+          </thead>
+          <tbody id="payroll-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL THÊM / SỬA KHOẢN -->
+  <div id="modal-backdrop" class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title">Điều Chỉnh Khoản Thưởng / Phụ Cấp / Phạt Khác</h3>
+        <button class="btn btn-sm" onclick="closeModal()">&times;</button>
+      </div>
+
+      <div id="modal-picker-wrap" class="picker-box">
+        <div style="font-weight:700; margin-bottom:6px; color:#334155;">Chọn nhân viên (đang làm việc trong kỳ 11/2026)</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input id="modal-staff-search" type="text" placeholder="Gõ tên hoặc mã NV..." oninput="renderStaffSelect()" style="flex:1; min-width:150px;" />
+          <select id="modal-staff-select" onchange="onPickStaff(Number(this.value))" style="flex:1; min-width:200px; font-weight:700;"></select>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 12px; margin-bottom:10px;">
+        <div id="modal-staff-title" style="font-weight:800;"></div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="btn btn-sm" style="background:#e0f2fe; border-color:#bae6fd; color:#0369a1;" onclick="addRow('fuel','',0)">+ PC Xăng/Khác</button>
+          <button class="btn btn-sm" style="background:#d1fae5; border-color:#a7f3d0; color:#047857;" onclick="addRow('bonus','',0)">+ Thưởng khác</button>
+          <button class="btn btn-sm" style="background:#ffe4e6; border-color:#fecdd3; color:#e11d48;" onclick="addRow('deduction','',0)">+ Phạt/Trừ khác</button>
+        </div>
+      </div>
+
+      <div id="modal-rows"></div>
+
+      <div class="modal-sums">
+        <div>
+          <div style="font-size:11px; color:#64748b; font-weight:700;">PC Xăng / Khác</div>
+          <div id="m-sum-fuel" class="num text-sky" style="text-align:center; font-size:14px;">+0 đ</div>
+        </div>
+        <div>
+          <div style="font-size:11px; color:#64748b; font-weight:700;">Thưởng Khác</div>
+          <div id="m-sum-bonus" class="num text-emerald" style="text-align:center; font-size:14px;">+0 đ</div>
+        </div>
+        <div>
+          <div style="font-size:11px; color:#64748b; font-weight:700;">Phạt / Trừ Khác</div>
+          <div id="m-sum-deduct" class="num text-rose" style="text-align:center; font-size:14px;">-0 đ</div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal()">Hủy</button>
+        <button class="btn btn-primary" onclick="saveModal()">Lưu &amp; Tính Lại Lương</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const staffList = [
+      { id: 1, code: 'NV05', name: 'Trần Nguyễn Nhật Hân', block: 'Văn Phòng', pos: 'Kế toán', days: 24, payDays: 7114286, bday: 0, pen: 1410000 },
+      { id: 2, code: 'NV10', name: 'Hoàng Phi Phụng', block: 'Văn Phòng', pos: 'HCNS', days: 21.5, payDays: 6880000, bday: 200000, pen: 115000 },
+      { id: 3, code: 'NV11', name: 'Nguyễn Trung Hiếu', block: 'Kho', pos: 'Nhân viên kho', days: 25, payDays: 7857143, bday: 200000, pen: 5000 },
+      { id: 4, code: 'NV12', name: 'Phạm Anh Thư', block: 'Sales Sáng', pos: 'Sales Online', days: 24, payDays: 6625000, bday: 200000, pen: 385000 },
+      { id: 5, code: 'NV14', name: 'Lê Thị Thùy Linh', block: 'Sales Chiều', pos: 'Sales Online', days: 20, payDays: 4680000, bday: 0, pen: 2200000 },
+      { id: 6, code: 'NV15', name: 'Mai Phúc Lộc', block: 'Kho', pos: 'Nhân viên kho', days: 23, payDays: 6100000, bday: 200000, pen: 0 },
+      { id: 7, code: 'NV17', name: 'Lê Thụy Thùy Dương', block: 'Sales Chiều', pos: 'Digital Marketing', days: 0, payDays: 0, bday: 0, pen: 0 },
+    ];
+
+    // Dữ liệu khoản thưởng/phạt/phụ cấp mẫu theo đúng kỳ 11/2026
+    const itemsByStaff = {
+      2: [
+        { type: 'fuel', label: 'Phụ cấp gửi xe & đi công tác tháng 11', amount: 150000 }
+      ],
+      3: [
+        { type: 'bonus', label: 'Thưởng nóng hỗ trợ kiểm kho cuối tháng', amount: 300000 },
+        { type: 'fuel', label: 'Phụ cấp xăng xe giao hàng nội thành', amount: 200000 }
+      ],
+      4: [
+        { type: 'bonus', label: 'Thưởng đạt mốc doanh số tuần 3', amount: 250000 },
+        { type: 'deduction', label: 'Phạt đóng nhầm đơn hàng khách lẻ', amount: 100000 }
+      ]
+    };
+
+    let typeFilter = 'all';
+    let staffFilter = null;
+    let groupMode = 'grouped';
+    let modalStaffId = null;
+
+    const fmt = (n) => Math.round(n || 0).toLocaleString('vi-VN');
+
+    function switchTab(tab) {
+      document.getElementById('pane-bonuses').classList.toggle('hidden', tab !== 'bonuses');
+      document.getElementById('pane-payroll').classList.toggle('hidden', tab !== 'payroll');
+      document.getElementById('tab-btn-bonuses').classList.toggle('active', tab === 'bonuses');
+      document.getElementById('tab-btn-payroll').classList.toggle('active', tab === 'payroll');
+      if (tab === 'bonuses') renderBonuses();
+      else renderPayroll();
+    }
+
+    function setTypeFilter(t) {
+      typeFilter = t;
+      document.querySelectorAll('#type-filter-seg button').forEach(b => b.classList.toggle('active', b.dataset.t === t));
+      renderBonuses();
+    }
+
+    function setGroupMode(g) {
+      groupMode = g;
+      document.querySelectorAll('#group-mode-seg button').forEach(b => b.classList.toggle('active-sky', b.dataset.g === g));
+      renderBonuses();
+    }
+
+    function clearStaffFilter() {
+      staffFilter = null;
+      renderBonuses();
+    }
+
+    function jumpFromPayroll(sid) {
+      staffFilter = sid;
+      typeFilter = 'all';
+      document.querySelectorAll('#type-filter-seg button').forEach(b => b.classList.toggle('active', b.dataset.t === 'all'));
+      document.getElementById('search-input').value = '';
+      switchTab('bonuses');
+    }
+
+    function allFlatItems() {
+      const out = [];
+      staffList.forEach(s => {
+        (itemsByStaff[s.id] || []).forEach((it, idx) => {
+          out.push({ staffId: s.id, code: s.code, name: s.name, block: s.block, pos: s.pos, idx, ...it });
+        });
+      });
+      return out;
+    }
+
+    function renderBonuses() {
+      const all = allFlatItems();
+      const kFuel = all.filter(i => i.type === 'fuel').reduce((a, b) => a + b.amount, 0);
+      const kBonus = all.filter(i => i.type === 'bonus').reduce((a, b) => a + b.amount, 0);
+      const kDeduct = all.filter(i => i.type === 'deduction').reduce((a, b) => a + b.amount, 0);
+      document.getElementById('kpi-fuel').textContent = `+${fmt(kFuel)} đ`;
+      document.getElementById('kpi-bonus').textContent = `+${fmt(kBonus)} đ`;
+      document.getElementById('kpi-deduct').textContent = `-${fmt(kDeduct)} đ`;
+
+      const chip = document.getElementById('staff-filter-chip');
+      const sObj = staffFilter ? staffList.find(s => s.id === staffFilter) : null;
+      if (sObj) {
+        chip.classList.remove('hidden');
+        document.getElementById('staff-filter-label').textContent = `NV: ${sObj.code} - ${sObj.name}`;
+      } else {
+        chip.classList.add('hidden');
+      }
+
+      const q = (document.getElementById('search-input').value || '').trim().toLowerCase();
+      const filtered = all.filter(it => {
+        if (typeFilter !== 'all' && it.type !== typeFilter) return false;
+        if (staffFilter && it.staffId !== staffFilter) return false;
+        if (q && !`${it.code} ${it.name} ${it.block} ${it.label}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const tbody = document.getElementById('bonuses-tbody');
+      const tfoot = document.getElementById('bonuses-tfoot');
+
+      if (filtered.length === 0) {
+        const addForStaff = sObj
+          ? `<div style="margin-top:10px;"><button class="btn btn-primary" onclick="openModal(${sObj.id})">+ Thêm khoản cho ${sObj.name}</button></div>`
+          : '';
+        tbody.innerHTML = `<tr><td colspan="6" class="center" style="padding:32px; color:#94a3b8;">Chưa có khoản thưởng, phạt khác hoặc phụ cấp phát sinh nào phù hợp.${addForStaff}</td></tr>`;
+        tfoot.innerHTML = '';
+        return;
+      }
+
+      const meta = {
+        fuel: { lbl: 'Phụ cấp khác', cls: 'tag-fuel', sign: '+', aCls: 'text-sky' },
+        bonus: { lbl: 'Thưởng khác', cls: 'tag-bonus', sign: '+', aCls: 'text-emerald' },
+        deduction: { lbl: 'Phạt / Trừ khác', cls: 'tag-deduction', sign: '-', aCls: 'text-rose' }
+      };
+
+      const rowHtml = (it) => {
+        const m = meta[it.type];
+        return `<tr>
+          <td><span style="font-family:monospace; color:#64748b; font-weight:700; margin-right:6px;">${it.code}</span><strong>${it.name}</strong></td>
+          <td class="text-slate">${it.block} · ${it.pos}</td>
+          <td class="center"><span class="tag ${m.cls}">${m.lbl}</span></td>
+          <td>${it.label}</td>
+          <td class="num ${m.aCls}">${m.sign}${fmt(it.amount)} đ</td>
+          <td class="center">
+            <button class="btn btn-sm" onclick="openModal(${it.staffId})">Sửa</button>
+            <button class="btn btn-sm btn-danger-soft" onclick="deleteItem(${it.staffId}, ${it.idx})">Xóa</button>
+          </td>
+        </tr>`;
+      };
+
+      if (groupMode === 'grouped') {
+        const groups = new Map();
+        filtered.forEach(it => {
+          if (!groups.has(it.staffId)) groups.set(it.staffId, { ...it, rows: [], net: 0 });
+          const g = groups.get(it.staffId);
+          g.rows.push(it);
+          g.net += it.type === 'deduction' ? -it.amount : it.amount;
+        });
+        const parts = [];
+        groups.forEach(g => {
+          const sign = g.net >= 0 ? '+' : '-';
+          const cls = g.net >= 0 ? 'text-emerald' : 'text-rose';
+          parts.push(`<tr class="group-row">
+            <td colspan="4">${g.code} — ${g.name} <span style="font-weight:400; color:#64748b; margin-left:6px;">(${g.rows.length} khoản)</span></td>
+            <td class="num ${cls}">Tác động: ${sign}${fmt(Math.abs(g.net))} đ</td>
+            <td class="center"><button class="btn btn-sm" style="color:#047857; border-color:#a7f3d0;" onclick="openModal(${g.staffId})">+ Thêm / Sửa</button></td>
+          </tr>`);
+          g.rows.forEach(r => parts.push(rowHtml(r)));
+        });
+        tbody.innerHTML = parts.join('');
+      } else {
+        tbody.innerHTML = filtered.map(rowHtml).join('');
+      }
+
+      const sF = filtered.filter(i => i.type === 'fuel').reduce((a, b) => a + b.amount, 0);
+      const sB = filtered.filter(i => i.type === 'bonus').reduce((a, b) => a + b.amount, 0);
+      const sD = filtered.filter(i => i.type === 'deduction').reduce((a, b) => a + b.amount, 0);
+      const net = sF + sB - sD;
+      tfoot.innerHTML = `<tr>
+        <td colspan="4">TỔNG (${filtered.length} khoản): PC khác <span class="text-sky">+${fmt(sF)}đ</span> · Thưởng khác <span class="text-emerald">+${fmt(sB)}đ</span> · Phạt/Trừ khác <span class="text-rose">-${fmt(sD)}đ</span></td>
+        <td class="num ${net >= 0 ? 'text-emerald' : 'text-rose'}">${net >= 0 ? '+' : '-'}${fmt(Math.abs(net))} đ</td>
+        <td></td>
+      </tr>`;
+    }
+
+    function renderPayroll() {
+      const tbody = document.getElementById('payroll-tbody');
+      tbody.innerHTML = staffList.map(s => {
+        const list = itemsByStaff[s.id] || [];
+        const fuel = list.filter(i => i.type === 'fuel').reduce((a, b) => a + b.amount, 0);
+        const bonus = list.filter(i => i.type === 'bonus').reduce((a, b) => a + b.amount, 0);
+        const deduct = list.filter(i => i.type === 'deduction').reduce((a, b) => a + b.amount, 0);
+        const net = Math.round((s.payDays + s.bday + fuel + bonus - s.pen - deduct) / 1000) * 1000;
+        return `<tr>
+          <td style="font-family:monospace; font-weight:700; color:#64748b;">${s.code}</td>
+          <td><strong>${s.name}</strong></td>
+          <td class="center">${s.days}</td>
+          <td class="num">${fmt(s.payDays)}</td>
+          <td class="num text-sky jump-cell" title="Bấm để chuyển sang tab Thưởng, Phạt & PC" onclick="jumpFromPayroll(${s.id})">${fmt(fuel)}</td>
+          <td class="num">${fmt(s.bday)}</td>
+          <td class="num text-emerald jump-cell" title="Bấm để chuyển sang tab Thưởng, Phạt & PC" onclick="jumpFromPayroll(${s.id})">${fmt(bonus)}</td>
+          <td class="num text-rose">-${fmt(s.pen)}</td>
+          <td class="num text-rose jump-cell" title="Bấm để chuyển sang tab Thưởng, Phạt & PC" onclick="jumpFromPayroll(${s.id})">-${fmt(deduct)}</td>
+          <td class="num text-emerald">${fmt(net)}đ</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function deleteItem(sid, idx) {
+      if (!confirm('Xóa khoản này và tính lại bảng lương?')) return;
+      itemsByStaff[sid].splice(idx, 1);
+      renderBonuses();
+    }
+
+    function openModal(fixedStaffId) {
+      const pickerWrap = document.getElementById('modal-picker-wrap');
+      if (fixedStaffId) {
+        pickerWrap.classList.add('hidden');
+        modalStaffId = fixedStaffId;
+      } else {
+        pickerWrap.classList.remove('hidden');
+        document.getElementById('modal-staff-search').value = '';
+        modalStaffId = staffFilter || staffList[0].id;
+        renderStaffSelect();
+      }
+      loadModalRows(modalStaffId);
+      document.getElementById('modal-backdrop').classList.add('open');
+    }
+
+    function closeModal() {
+      document.getElementById('modal-backdrop').classList.remove('open');
+    }
+
+    function renderStaffSelect() {
+      const q = (document.getElementById('modal-staff-search').value || '').trim().toLowerCase();
+      const sel = document.getElementById('modal-staff-select');
+      const filtered = q ? staffList.filter(s => `${s.code} ${s.name} ${s.block}`.toLowerCase().includes(q)) : staffList;
+      sel.innerHTML = filtered.map(s => `<option value="${s.id}" ${s.id === modalStaffId ? 'selected' : ''}>${s.code} - ${s.name} (${s.block})</option>`).join('');
+      if (filtered.length && !filtered.some(s => s.id === modalStaffId)) {
+        modalStaffId = filtered[0].id;
+        loadModalRows(modalStaffId);
+      }
+    }
+
+    function onPickStaff(sid) {
+      modalStaffId = sid;
+      loadModalRows(sid);
+    }
+
+    function loadModalRows(sid) {
+      const s = staffList.find(x => x.id === sid);
+      document.getElementById('modal-staff-title').textContent = s ? `${s.name} (${s.code}) — Kỳ 11/2026` : '';
+      const wrap = document.getElementById('modal-rows');
+      wrap.innerHTML = '';
+      const existing = itemsByStaff[sid] || [];
+      if (existing.length) existing.forEach(it => addRow(it.type, it.label, it.amount));
+      else addRow('bonus', '', 0);
+      recalcModal();
+    }
+
+    function addRow(type, label, amount) {
+      const wrap = document.getElementById('modal-rows');
+      const div = document.createElement('div');
+      div.className = 'item-row';
+      div.innerHTML = `
+        <select class="r-type" onchange="recalcModal()">
+          <option value="fuel" ${type==='fuel'?'selected':''}>PC Xăng / Khác (+)</option>
+          <option value="bonus" ${type==='bonus'?'selected':''}>Thưởng Khác (+)</option>
+          <option value="deduction" ${type==='deduction'?'selected':''}>Phạt / Trừ Khác (-)</option>
+        </select>
+        <input type="text" class="r-label" placeholder="VD: Thưởng nóng KPI, PC xăng xe..." value="${label || ''}" />
+        <input type="text" class="r-amt" placeholder="0" style="text-align:right; font-family:monospace; font-weight:700;" value="${amount ? fmt(amount) : ''}" oninput="recalcModal()" />
+        <button class="btn btn-sm btn-danger-soft" onclick="this.parentElement.remove(); recalcModal();">&times;</button>
+      `;
+      wrap.appendChild(div);
+      recalcModal();
+    }
+
+    function parseNum(v) { return Number(String(v || '').replace(/[^\d]/g, '')) || 0; }
+
+    function recalcModal() {
+      let f = 0, b = 0, d = 0;
+      document.querySelectorAll('#modal-rows .item-row').forEach(r => {
+        const t = r.querySelector('.r-type').value;
+        const a = parseNum(r.querySelector('.r-amt').value);
+        if (t === 'fuel') f += a;
+        else if (t === 'bonus') b += a;
+        else d += a;
+      });
+      document.getElementById('m-sum-fuel').textContent = `+${fmt(f)} đ`;
+      document.getElementById('m-sum-bonus').textContent = `+${fmt(b)} đ`;
+      document.getElementById('m-sum-deduct').textContent = `-${fmt(d)} đ`;
+    }
+
+    function saveModal() {
+      const out = [];
+      document.querySelectorAll('#modal-rows .item-row').forEach(r => {
+        const type = r.querySelector('.r-type').value;
+        const label = (r.querySelector('.r-label').value || '').trim() || (type==='fuel'?'Phụ cấp khác':(type==='bonus'?'Thưởng khác':'Phạt / Trừ khác'));
+        const amount = parseNum(r.querySelector('.r-amt').value);
+        if (amount > 0) out.push({ type, label, amount });
+      });
+      itemsByStaff[modalStaffId] = out;
+      closeModal();
+      renderBonuses();
+      renderPayroll();
+    }
+
+    renderBonuses();
+  </script>
+</body>
+</html>

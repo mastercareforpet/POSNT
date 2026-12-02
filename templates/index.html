@@ -7544,6 +7544,7 @@
                             <button id="btn-hrm-tab-leaves" onclick="switchHrmSubTab('leaves')" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Xin Off</button>
                             <button id="btn-hrm-tab-overtime" onclick="switchHrmSubTab('overtime')" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Tăng Ca</button>
                             <button id="btn-hrm-tab-advances" onclick="switchHrmSubTab('advances')" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Tạm Ứng</button>
+                            <button id="btn-hrm-tab-bonuses" onclick="switchHrmSubTab('bonuses')" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer flex items-center gap-1"><span><i class="ph ph-gift"></i></span><span>Thưởng, Phạt &amp; PC</span></button>
                             <button id="btn-hrm-tab-adjustments" onclick="switchHrmSubTab('adjustments')" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Điều Chỉnh Lương</button>
                             <button id="btn-hrm-tab-staff" onclick="switchHrmSubTab('staff')" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Nhân Sự</button>
                             <button id="btn-hrm-tab-config" onclick="switchHrmSubTab('config')" class="px-3 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Cài Đặt</button>
@@ -8032,6 +8033,77 @@
                             </thead>
                             <tbody id="table-hrm-advances" class="divide-y divide-slate-100"></tbody>
                             <tfoot id="table-hrm-advances-foot" class="bg-slate-100 font-bold border-t border-slate-300"></tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- SUBTAB: THƯỞNG, PHẠT KHÁC & PHỤ CẤP PHÁT SINH -->
+                <div id="hrm-subtab-bonuses" class="hidden space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div class="bg-white p-3 rounded-xl shadow-xs border border-sky-200/80 flex items-center justify-between">
+                            <div>
+                                <div class="text-xs font-semibold text-slate-500">Tổng Phụ Cấp Khác (+)</div>
+                                <div id="hrm-bonuses-kpi-fuel" class="text-base font-mono font-bold text-sky-700 mt-0.5">+0 đ</div>
+                            </div>
+                            <span class="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-base"><i class="ph ph-gas-pump"></i></span>
+                        </div>
+                        <div class="bg-white p-3 rounded-xl shadow-xs border border-emerald-200/80 flex items-center justify-between">
+                            <div>
+                                <div class="text-xs font-semibold text-slate-500">Tổng Thưởng Khác (+)</div>
+                                <div id="hrm-bonuses-kpi-bonus" class="text-base font-mono font-bold text-emerald-700 mt-0.5">+0 đ</div>
+                            </div>
+                            <span class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center text-base"><i class="ph ph-gift"></i></span>
+                        </div>
+                        <div class="bg-white p-3 rounded-xl shadow-xs border border-rose-200/80 flex items-center justify-between">
+                            <div>
+                                <div class="text-xs font-semibold text-slate-500">Tổng Phạt / Trừ Khác (-)</div>
+                                <div id="hrm-bonuses-kpi-deduction" class="text-base font-mono font-bold text-rose-600 mt-0.5">-0 đ</div>
+                            </div>
+                            <span class="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center text-base"><i class="ph ph-warning-circle"></i></span>
+                        </div>
+                    </div>
+
+                    <div class="bg-white p-3 rounded-xl shadow-xs border border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <input type="text" id="hrm-bonuses-search" oninput="renderHrmBonusesTable()" placeholder="Tìm theo tên, mã NV, nội dung..." class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs w-52 focus:ring-1 focus:ring-emerald-500">
+                            <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-bold">
+                                <button type="button" data-hrm-bonus-type="all" onclick="setHrmBonusesTypeFilter('all')" class="px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-2xs cursor-pointer">Tất cả</button>
+                                <button type="button" data-hrm-bonus-type="fuel" onclick="setHrmBonusesTypeFilter('fuel')" class="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Phụ cấp khác</button>
+                                <button type="button" data-hrm-bonus-type="bonus" onclick="setHrmBonusesTypeFilter('bonus')" class="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Thưởng khác</button>
+                                <button type="button" data-hrm-bonus-type="deduction" onclick="setHrmBonusesTypeFilter('deduction')" class="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Phạt / Trừ khác</button>
+                            </div>
+                            <span id="hrm-bonuses-staff-chip" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold">
+                                <span id="hrm-bonuses-staff-chip-label"></span>
+                                <button type="button" onclick="clearHrmBonusesStaffFilter()" class="text-indigo-500 hover:text-indigo-900 cursor-pointer" title="Bỏ lọc nhân viên">&times;</button>
+                            </span>
+                            <div class="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-bold">
+                                <button type="button" data-hrm-group-btn="grouped" onclick="setHrmSubTableGroupMode('grouped')" class="px-2.5 py-1 rounded-md bg-sky-600 text-white cursor-pointer">Nhóm theo NV</button>
+                                <button type="button" data-hrm-group-btn="flat" onclick="setHrmSubTableGroupMode('flat')" class="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">Danh sách phẳng</button>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span id="hrm-bonuses-status-badge" class="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">TẠM TÍNH</span>
+                            <button id="btn-hrm-bonus-add" type="button" onclick="openHrmBonusCreateModal()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer shadow-xs">
+                                <i class="ph ph-plus"></i> Thêm Thưởng / Phạt / PC
+                            </button>
+                            <button type="button" onclick="loadHrmBonuses()" class="border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold px-2.5 py-1.5 rounded-lg cursor-pointer"><i class="ph ph-arrows-clockwise"></i> Tải lại</button>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-xl shadow-xs border border-slate-200/80 overflow-x-auto">
+                        <table class="w-full text-left text-xs">
+                            <thead class="bg-slate-50 text-slate-600 font-bold uppercase text-xs border-b border-slate-200">
+                                <tr>
+                                    <th class="p-2.5">Mã &amp; Họ Tên Nhân Viên</th>
+                                    <th class="p-2.5">Khối / Chức Vụ</th>
+                                    <th class="p-2.5 text-center">Loại Khoản</th>
+                                    <th class="p-2.5">Nội Dung / Lý Do</th>
+                                    <th class="p-2.5 text-right">Số Tiền</th>
+                                    <th class="p-2.5 text-center">Thao Tác</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-hrm-bonuses" class="divide-y divide-slate-100"></tbody>
+                            <tfoot id="table-hrm-bonuses-foot" class="bg-slate-100 font-bold border-t border-slate-300"></tfoot>
                         </table>
                     </div>
                 </div>
@@ -11923,6 +11995,8 @@
                     <select id="hrm-edit-day-code" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs mt-1 bg-white font-bold">
                         <option value="X">X — Đi làm đủ ca (1.0 công)</option>
                         <option value="X/2">X/2 — Nửa ca / Quên quẹt (0.5 công)</option>
+                        <option value="off_morning">Off Sáng — Làm ca chiều (0.5 công)</option>
+                        <option value="off_afternoon">Off Chiều — Làm ca sáng (0.5 công)</option>
                         <option value="TV">TV — Thử việc (1.0 công TV)</option>
                         <option value="TV/2">TV/2 — Thử việc nửa ca (0.5 công TV)</option>
                         <option value="OFF">OFF — Nghỉ phép / Ngày nghỉ (0 công)</option>
@@ -11963,6 +12037,14 @@
             <input type="hidden" id="hrm-line-bonus-other">
             <input type="hidden" id="hrm-line-fuel-other">
             <input type="hidden" id="hrm-line-deduction-other">
+
+            <div id="hrm-line-staff-picker-wrap" class="hidden p-2.5 bg-sky-50/70 border border-sky-200 rounded-lg space-y-1.5">
+                <label class="block font-bold text-slate-700">Chọn nhân viên (đang làm việc trong kỳ)</label>
+                <div class="flex flex-wrap gap-2">
+                    <input id="hrm-line-staff-search" type="text" oninput="filterHrmLineStaffSelect()" placeholder="Gõ tên hoặc mã NV để lọc nhanh..." class="flex-1 min-w-[160px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">
+                    <select id="hrm-line-staff-select" onchange="onHrmLineStaffSelectChange(this.value)" class="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-800 bg-white"></select>
+                </div>
+            </div>
 
             <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
                 <div class="font-bold text-slate-800" id="hrm-line-staff-name">Nhân viên: -</div>

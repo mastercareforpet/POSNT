@@ -259,10 +259,11 @@ def test_no_firefox_blank_month_inputs_and_ui_wiring():
         assert f'id="pos-mpop-{mid}"' in html
     assert "window.togglePosMonthPopover" in app_js
 
-    # 2. Bảng Lương gắn click mở openHrmManualItemsModal trên cả 3 cột PC Xăng/Khác, Thưởng khác, Trừ khác
-    assert "openHrmManualItemsModal(${l.staff_id}, 'fuel')" in hrm_js
-    assert "openHrmManualItemsModal(${l.staff_id}, 'bonus')" in hrm_js
-    assert "openHrmManualItemsModal(${l.staff_id}, 'deduction')" in hrm_js
+    # 2. Bảng Lương chuyển sang tab Thưởng, Phạt & PC khi bấm 3 cột PC Xăng/Khác, Thưởng khác, Trừ khác
+    assert "jumpToHrmBonusesTab(${l.staff_id}, 'fuel')" in hrm_js
+    assert "jumpToHrmBonusesTab(${l.staff_id}, 'bonus')" in hrm_js
+    assert "jumpToHrmBonusesTab(${l.staff_id}, 'deduction')" in hrm_js
+    assert 'id="hrm-subtab-bonuses"' in html
     assert 'id="hrm-line-items-list"' in html
     assert 'id="btn-hrm-payslip-edit-manual"' in html
 

@@ -1,12 +1,24 @@
 # PROJECT STATE — POS Petcare & Retail (Cloud D1 + Vercel + Local dual-server)
 
-**Checkpoint:** 2026-11-20 — Soft-cancel phieu nhap (purchases) & don OEM, them tab/loc Lich Su Da Huy, dong bo Nguon tien <-> Tai khoan khi tra no phieu nhap
-**Checkpoint truoc:** 2026-11-19 — Gop nhanh petcare2/main vao merge-main-into-cloudflare (19 file conflict), khoi phuc 4 file bi git tu merge hong ngam
+**Checkpoint:** 2026-12-02 — Sua loc nhan vien dang lam viec tren Bang Luong/Cham Cong, thuong sinh nhat > 0 cong, va tach tab rieng Thuong, Phat & Phu Cap
+**Checkpoint truoc:** 2026-11-20 — Soft-cancel phieu nhap (purchases) & don OEM, them tab/loc Lich Su Da Huy, dong bo Nguon tien <-> Tai khoan khi tra no phieu nhap
 **Lich su checkpoint:** .ai/checkpoints/PROJECT_STATE.json, .ai/checkpoints/CHECKPOINT_2026_10_25.md
 **Server:** Local http://127.0.0.1:8998 (MCare, data/pos.db) + :8997 (PetNT, data/pos_instance2.db)
 **Cloud:** https://mcare.mastercareforpet.com & https://petnt.mastercareforpet.com (Cloudflare Workers + Durable Object SQLite) | Vercel cu: mcarepet.vercel.app, petnt.vercel.app
 **Remote:** https://github.com/mastercareforpet/pos-pet-oem.git (nhanh hien tai: merge-main-into-cloudflare)
 **Version:** v3.6.121+ (version_helper.py + git)
+
+---
+
+## Phien 2026-12-02 — Sua lech so luong NV Bang Luong & Tach tab Thuong, Phat & Phu Cap
+
+- **Loi #1 (anh bao):** So luong nhan vien tren Bang Luong chua dung voi so luong NV dang lam viec (du 7 dong 0 cong, 2 dong 0 cong van cong Thuong SN 200k).
+- **Nguyen nhan:** `payroll_staff()` (`services/payroll_service.py`) dung `is_active = 1 OR leave_date >= first` (bo qua `leave_date < first` khi `is_active = 1`), khong loc `hire_date <= last`, loc cung `base_salary > 0`, `update_profile` khong dong bo `is_active = 0` khi nhap `leave_date` da qua, va `calc_payslip` cong `birthday_bonus` ke ca 0 cong.
+- **Fix #1:** Chuan hoa `payroll_staff(cur, first, last)` cho ca Bang Luong va Cham Cong; dong bo `is_active = 0` khi `leave_date <= today` trong `update_profile`; `birthday_bonus` yeu cau `worked_credit > 0`.
+- **Tinh nang #2 (anh yeu cau):** Tach `PC Xang/Khac`, `Thuong khac`, `Tru/Phat khac` ra sub-tab rieng `Thuong, Phat & PC` (`GET /api/hrm/bonuses/{month}`, `#hrm-subtab-bonuses`, KPI 3 the, loc loai/NV, nhom theo NV / phang, modal chon NV + auto-init ky/dong khi them truoc luc Tinh Luong). Tren Bang Luong bo nut sua truc tiep, bam vao so nhay sang tab moi loc san NV do.
+- **Loi #3 (anh bao & xac nhan tren Cloudflare):** Don Xin Off nua ngay (`POST /api/hrm/leaves`, `sync-sheets`) ghi `source='manual', punches='[]'` khien import Excel cham cong bi `skipped_manual` bo qua gio quet the (mat 0.5 cong ngay 04/11 & 21/11 cua Hoang Phi Phung); modal sua cong ngay reset dropdown/waive va khong tu tinh lai bang luong; NV 0 cham cong van cong luong ngay le.
+- **Fix #3:** `import_attendance` chi bo qua `source='manual'` khi da co punches that hoac `leave_type='off'`, giu nguyen `leave_type`/`waive`/`note` khi nap punches; `leaves` tao dong `source='device'`; `classify_day` kiem tra `no_attendance_data` truoc `is_holiday` (0 cong -> 0 luong le); `openHrmEditDayModal` nap dung `employees`/`leave_type`/`punches`/`waive` (them option `off_morning`/`off_afternoon`) va `submitHrmEditDay` tu goi `POST /payroll/{month}/calculate`.
+- **Kiem thu:** `tests/test_hrm_active_staff_and_bonuses_tab.py` + `test_payroll_engine.py` + `test_payroll_manual_items_and_koc_scan.py` + `test_hrm_leaves_and_six_col_punches.py`: 38/38 pass; `node --check static/js/modules/hrm.js` OK.
 
 ---
 

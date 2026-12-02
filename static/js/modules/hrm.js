@@ -3917,26 +3917,56 @@
         }).join('');
     }
 
-    window.confirmHrmStaffResign = async function(staffId, staffName) {
-        const todayStr = new Date().toISOString().split('T')[0];
-        const confirmed = typeof window.showConfirmModal === 'function'
-            ? await window.showConfirmModal({
-                title: 'Xác Nhận Nghỉ Việc',
-                message: `Bạn có chắc muốn chuyển nhân sự "${staffName}" sang trạng thái Nghỉ việc? Tài khoản đăng nhập (nếu có) sẽ tự động bị khóa và nhân sự được ẩn khỏi bảng làm việc hàng ngày.`,
-                type: 'warning',
-                confirmText: '🛑 Nghỉ việc',
-                cancelText: 'Hủy bỏ',
-                icon: '🛑'
-            })
-            : confirm(`Xác nhận chuyển nhân sự "${staffName}" sang trạng thái Nghỉ việc?\nTài khoản đăng nhập sẽ tự động bị khóa.`);
+    function _promptHrmResignDate(staffName, defaultDate) {
+        return new Promise((resolve) => {
+            const old = document.getElementById('modal-hrm-resign-date');
+            if (old) old.remove();
+            const wrap = document.createElement('div');
+            wrap.id = 'modal-hrm-resign-date';
+            wrap.className = 'fixed inset-0 bg-black/60 z-[70] flex items-center justify-center p-4';
+            wrap.innerHTML = `
+                <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4 text-xs">
+                    <div class="flex items-center justify-between border-b pb-2.5">
+                        <h3 class="font-bold text-sm text-rose-700 flex items-center gap-1.5"><i class="ph ph-user-minus"></i> Xác Nhận Nghỉ Việc</h3>
+                        <button type="button" id="btn-hrm-resign-x" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer">&times;</button>
+                    </div>
+                    <p class="text-slate-700 leading-relaxed">
+                        Chuyển nhân sự <b>${escHrmHtml(staffName)}</b> sang trạng thái <b>Nghỉ việc</b>? Tài khoản đăng nhập sẽ tự động bị khóa và dòng lương chưa chi ở kỳ <b>Tạm tính</b> sẽ tự động được dọn sạch.
+                    </p>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Ngày nghỉ việc thực tế (*)</label>
+                        <input type="date" id="inp-hrm-resign-date" value="${escHrmHtml(defaultDate)}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-bold text-slate-800 bg-white focus:border-rose-500 outline-none">
+                        <div class="text-[11px] text-slate-500 mt-1">Có thể chọn lùi về ngày nghỉ thực tế của tháng trước để lưu hồ sơ chính xác.</div>
+                    </div>
+                    <div class="flex gap-2 pt-2 border-t">
+                        <button type="button" id="btn-hrm-resign-cancel" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-lg font-bold cursor-pointer">Hủy bỏ</button>
+                        <button type="button" id="btn-hrm-resign-ok" class="flex-1 bg-rose-600 hover:bg-rose-700 text-white py-2 rounded-lg font-bold shadow-xs cursor-pointer">Xác Nhận Nghỉ Việc</button>
+                    </div>
+                </div>
+            `;
+            const finish = (val) => { wrap.remove(); resolve(val); };
+            wrap.addEventListener('click', (e) => { if (e.target === wrap) finish(null); });
+            document.body.appendChild(wrap);
+            wrap.querySelector('#btn-hrm-resign-x').onclick = () => finish(null);
+            wrap.querySelector('#btn-hrm-resign-cancel').onclick = () => finish(null);
+            wrap.querySelector('#btn-hrm-resign-ok').onclick = () => {
+                const picked = (wrap.querySelector('#inp-hrm-resign-date')?.value || '').trim() || defaultDate;
+                finish(picked);
+            };
+        });
+    }
 
-        if (!confirmed) return;
+    window.confirmHrmStaffResign = async function(staffId, staffName) {
+        const now = new Date();
+        const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const leaveDate = await _promptHrmResignDate(staffName, todayStr);
+        if (!leaveDate) return;
 
         try {
             const res = await fetch(`/api/hrm/employees/${staffId}/resign`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ leave_date: todayStr })
+                body: JSON.stringify({ leave_date: leaveDate })
             });
             const data = await res.json();
             if (res.ok) {
@@ -3944,6 +3974,7 @@
                 if (typeof showToast === 'function') showToast(data.message || 'Đã chuyển sang trạng thái nghỉ việc', 'success');
                 loadHrmStaff();
                 if (typeof loadStaffList === 'function') loadStaffList();
+                if (payrollData && payrollData.month) loadHrmPayroll(payrollData.month);
             } else {
                 alert(data.detail || 'Lỗi khi thao tác');
             }

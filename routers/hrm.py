@@ -364,9 +364,22 @@ def resign_employee(staff_id: int, body: ResignIn = None, user=Depends(require_p
         SET is_active = 0, leave_date = ?, token_version = token_version + 1
         WHERE id = ?
     """, (leave_d, staff_id))
+    # Tự động dọn dòng lương chưa chi của NV này khỏi các kỳ bảng lương đang tạm tính (draft);
+    # các kỳ đã chốt (locked) hoặc đã trả (paid) giữ nguyên lịch sử
+    cur.execute("""
+        DELETE FROM payroll_lines
+        WHERE staff_id = ?
+          AND cashbook_id IS NULL
+          AND period_id IN (SELECT id FROM payroll_periods WHERE status = 'draft')
+    """, (staff_id,))
+    removed_draft_lines = cur.rowcount or 0
     conn.commit()
     conn.close()
-    return {"status": "ok", "message": f"Đã chuyển nhân viên {st['name']} sang trạng thái nghỉ việc (ngày {leave_d})"}
+    return {
+        "status": "ok",
+        "removed_draft_lines": removed_draft_lines,
+        "message": f"Đã chuyển nhân viên {st['name']} sang trạng thái nghỉ việc (ngày {leave_d})",
+    }
 
 
 @router.post("/employees/{staff_id}/rehire")

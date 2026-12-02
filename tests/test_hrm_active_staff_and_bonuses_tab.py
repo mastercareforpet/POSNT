@@ -238,3 +238,32 @@ def test_zero_attendance_data_gets_no_holiday_pay():
     assert p["holiday_pay"] == 0
     assert p["net_rounded"] == 0
 
+
+def test_resign_auto_cleans_draft_payroll_lines_but_keeps_locked_history(isolated_hrm_client):
+    conn = database.get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT id FROM hrm_work_blocks LIMIT 1")
+    blk_id = cur.fetchone()["id"]
+    sid = _insert_staff(cur, "Tăng Văn Tấn", employee_code="NV18", base_salary=7000000, work_block_id=blk_id)
+    conn.commit()
+    conn.close()
+
+    # Tính lương tháng 10 rồi chốt (locked); tính lương tháng 11 để tạm tính (draft)
+    assert isolated_hrm_client.post("/api/hrm/payroll/2026-10/calculate").status_code == 200
+    assert isolated_hrm_client.post("/api/hrm/payroll/2026-10/lock").status_code == 200
+    assert isolated_hrm_client.post("/api/hrm/payroll/2026-11/calculate").status_code == 200
+
+    # Cho nghỉ việc với ngày nghỉ thực tế 28/10/2026
+    r = isolated_hrm_client.post(f"/api/hrm/employees/{sid}/resign", json={"leave_date": "2026-10-28"})
+    assert r.status_code == 200, r.text
+    assert r.json()["removed_draft_lines"] == 1
+
+    # Tháng 11 (draft) đã tự mất dòng NV18 mà không cần bấm Tính Lương lại
+    p11 = isolated_hrm_client.get("/api/hrm/payroll/2026-11").json()
+    assert all(l["staff_id"] != sid for l in p11["lines"])
+
+    # Tháng 10 (locked) vẫn giữ nguyên lịch sử
+    p10 = isolated_hrm_client.get("/api/hrm/payroll/2026-10").json()
+    assert any(l["staff_id"] == sid for l in p10["lines"])
+
+

@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from database import get_db
 from schemas import CompanySettingsUpdate, TemplateSettingsUpdate, PrintBoldConfigsUpdate, RolePermissionUpdate, ModuleToggleUpdate, StaffPermissionUpdate, PetCatalogUpdate
 from logger_config import get_module_logger
-from dependencies import require_role
+from dependencies import require_role, get_current_user, check_permission
 
 logger = get_module_logger("settings")
 
@@ -168,15 +168,33 @@ def update_module(req: ModuleToggleUpdate, user=Depends(require_role("owner"))):
     conn.close()
     return {"status": "ok"}
 
-# Không bao giờ trả qua API đọc chung; có endpoint riêng (mask / owner-only)
-SECRET_SETTING_KEYS = {"gemini_api_key"}
+# Không bao giờ trả qua API đọc chung (kể cả owner — có endpoint riêng mask hoặc không bao giờ xuất private key)
+ALWAYS_HIDDEN_SETTING_KEYS = {"gemini_api_key", "web_push_vapid_keys"}
+# Chỉ trả cho owner/admin hoặc người có quyền settings.access
+OWNER_ONLY_SETTING_KEYS = {"google_drive_webhook_url", "hrm_staff_sheet_url", "live_tunnel_url"}
+_SENSITIVE_KEY_TOKENS = ("secret", "token", "api_key", "private_key", "password", "webhook")
 
 @router.get("")
-def get_settings():
+def get_settings(user=Depends(get_current_user)):
     conn = get_db()
     cur = conn.cursor()
     cur.execute("SELECT key, value FROM settings")
-    settings = {r["key"]: r["value"] for r in cur.fetchall() if r["key"] not in SECRET_SETTING_KEYS}
+    is_privileged = bool(
+        user and (
+            user.get("role") in ("owner", "admin")
+            or check_permission(user["id"], user.get("role", ""), "settings.access")
+        )
+    )
+    settings = {}
+    for r in cur.fetchall():
+        k = r["key"]
+        if k in ALWAYS_HIDDEN_SETTING_KEYS:
+            continue
+        if not is_privileged:
+            kl = (k or "").lower()
+            if k in OWNER_ONLY_SETTING_KEYS or any(tok in kl for tok in _SENSITIVE_KEY_TOKENS):
+                continue
+        settings[k] = r["value"]
     conn.close()
     return settings
 

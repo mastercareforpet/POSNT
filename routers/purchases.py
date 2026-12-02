@@ -31,7 +31,9 @@ class PurchasePayRequest(BaseModel):
 class PurchaseShippingFix(BaseModel):
     shipping_fee: float
 
-@router.get("/api/purchases/kpi")
+_PURCHASE_READ_PERM = [Depends(require_any_permission("purchases.manage", "purchases.request", "inventory.manage"))]
+
+@router.get("/api/purchases/kpi", dependencies=_PURCHASE_READ_PERM)
 def get_purchases_kpi():
     conn = get_db()
     cur = conn.cursor()
@@ -97,7 +99,7 @@ def get_supplier_items(supplier_id: int):
     conn.close()
     return rows
 
-@router.get("/api/purchases")
+@router.get("/api/purchases", dependencies=_PURCHASE_READ_PERM)
 def list_purchases(limit: int = 50, status: Optional[str] = None):
     conn = get_db()
     cur = conn.cursor()
@@ -122,7 +124,7 @@ def list_purchases(limit: int = 50, status: Optional[str] = None):
     conn.close()
     return rows
 
-@router.get("/api/purchases-pricing/comparison")
+@router.get("/api/purchases-pricing/comparison", dependencies=_PURCHASE_READ_PERM)
 def get_price_comparison(search: Optional[str] = None, item_type: Optional[str] = None):
     """
     Bảng so sánh giá nhập giữa các NCC cho từng mặt hàng (Hàng hóa & Nguyên liệu).
@@ -244,7 +246,7 @@ def get_price_comparison(search: Optional[str] = None, item_type: Optional[str] 
     return result
 
 
-@router.get("/api/purchases-pricing/fluctuations")
+@router.get("/api/purchases-pricing/fluctuations", dependencies=_PURCHASE_READ_PERM)
 def get_price_fluctuations(search: Optional[str] = None, item_type: Optional[str] = None, filter_status: Optional[str] = "all"):
     """
     Theo dõi biến động giá nhập của từng sản phẩm / nguyên liệu qua các lần nhập (không phân biệt NCC).
@@ -366,7 +368,7 @@ def get_price_fluctuations(search: Optional[str] = None, item_type: Optional[str
     return result
 
 
-@router.get("/api/purchases/price-history-all")
+@router.get("/api/purchases/price-history-all", dependencies=_PURCHASE_READ_PERM)
 def get_price_history_all(search: Optional[str] = None, item_type: Optional[str] = None, supplier_id: Optional[int] = None, limit: int = 100):
     """
     Toàn bộ lịch sử biến động giá nhập từng đợt của tất cả các mặt hàng
@@ -421,7 +423,7 @@ def get_price_history_all(search: Optional[str] = None, item_type: Optional[str]
     return rows
 
 
-@router.get("/api/purchases/{code}")
+@router.get("/api/purchases/{code}", dependencies=_PURCHASE_READ_PERM)
 def get_purchase_detail(code: str):
     conn = get_db()
     cur = conn.cursor()
@@ -830,7 +832,7 @@ def fix_received_shipping_fee(code: str, req: PurchaseShippingFix, user=Depends(
     conn.close()
     return {"status": "ok", "shipping_fee": new_fee, "total_amount": new_total, "debt_amount": new_debt}
 
-@router.get("/api/purchases/{code}/print-checklist", response_class=HTMLResponse)
+@router.get("/api/purchases/{code}/print-checklist", response_class=HTMLResponse, dependencies=_PURCHASE_READ_PERM)
 def print_purchase_checklist(code: str):
     conn = get_db()
     cur = conn.cursor()
@@ -1163,7 +1165,7 @@ def get_supplier_assignable_items(supplier_id: int):
 class SupplierItemAssignPayload(BaseModel):
     items: List[dict]
 
-@router.post("/api/suppliers/{supplier_id}/assign-items")
+@router.post("/api/suppliers/{supplier_id}/assign-items", dependencies=[Depends(require_permission("purchases.manage"))])
 def assign_supplier_items(supplier_id: int, payload: SupplierItemAssignPayload):
     conn = get_db()
     cur = conn.cursor()

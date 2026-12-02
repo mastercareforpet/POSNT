@@ -250,13 +250,19 @@ def build_days(cur, staff, block: Block, rules: Rules, first: date, last: date, 
         a = att.get(iso)
         l = leaves.get(iso)
         punches = parsed_punches.get(iso, [])
-        leave_val = (a["leave_type"] if a and a.get("leave_type") else (l["leave_type"] if l else None))
-        waive_val = bool(a["waive"]) if a else (bool(l) if l else False)
+        leave_val = (
+            a.get("leave_type")
+            if (a and (a.get("leave_type") or a.get("source") == "manual"))
+            else (l["leave_type"] if l else None)
+        )
+        waive_val = bool(a["waive"]) if a else False
+        credit_ov = a.get("credit_override") if a else None
         out.append(classify_day(DayInput(
             work_date=d, punches=punches, leave=leave_val,
             is_holiday=iso in holidays, waive=waive_val,
             employed=is_employed(staff, d), probation=is_probation(staff, d),
-            exempt=exempt, no_attendance_data=period_no_att), block, rules))
+            exempt=exempt, no_attendance_data=period_no_att,
+            credit_override=credit_ov), block, rules))
     return out
 
 

@@ -1081,9 +1081,14 @@
             const workedHours = day.worked_min > 0 ? (day.worked_min / 60).toFixed(1) + 'h' : '—';
             const lateText = day.late_min > 0 ? `<span class="text-rose-600 font-bold">${day.late_min}p</span>` : '<span class="text-slate-300">—</span>';
             const earlyText = day.early_min > 0 ? `<span class="text-amber-600 font-bold">${day.early_min}p</span>` : '<span class="text-slate-300">—</span>';
-            const penText = day.penalty > 0 ? `<span class="text-rose-600 font-mono font-bold">-${day.penalty.toLocaleString('vi-VN')}đ</span>` : (day.waive ? '<span class="text-emerald-700 font-bold bg-emerald-50 px-1 py-0.5 rounded border border-emerald-200 text-xs">0đ (Miễn)</span>' : '<span class="text-slate-300">—</span>');
+            const isValidNonWork = (day.code === 'OFF' || day.code === 'L' || day.code === 'CN');
+            const hasDayViol = Boolean((day.violations && day.violations.length > 0) || day.penalty > 0 || day.late_min > 0);
+            const showWaiveSwitch = !isValidNonWork && (hasDayViol || day.waive);
+            const penText = day.penalty > 0
+                ? `<span class="text-rose-600 font-mono font-bold">-${day.penalty.toLocaleString('vi-VN')}đ</span>`
+                : (day.waive && !isValidNonWork ? '<span class="text-emerald-700 font-bold bg-emerald-50 px-1 py-0.5 rounded border border-emerald-200 text-xs">0đ (Miễn)</span>' : '<span class="text-slate-300">—</span>');
 
-            const switchHtml = `
+            const switchHtml = showWaiveSwitch ? `
                 <div class="flex items-center justify-center gap-1.5">
                     <label class="relative inline-flex items-center cursor-pointer">
                         <input type="checkbox" onchange="toggleHrmWaive(${emp.staff_id}, '${day.date}', ${day.waive ? 'true' : 'false'})" class="sr-only peer" ${day.waive ? 'checked' : ''}>
@@ -1091,7 +1096,7 @@
                     </label>
                     <span class="text-xs font-bold ${day.waive ? 'text-emerald-700' : 'text-slate-400'}">${day.waive ? 'Miễn' : 'Phạt'}</span>
                 </div>
-            `;
+            ` : '<span class="text-slate-300 text-xs">—</span>';
 
             const noteHtml = day.note ? `<span class="text-slate-700 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 text-xs block max-w-[160px] truncate" title="${escHrmHtml(day.note)}">${escHrmHtml(day.note)}</span>` : '<span class="text-slate-300">—</span>';
 
@@ -2445,7 +2450,12 @@
         document.getElementById('hrm-edit-day-date-text').textContent = `Ngày điều chỉnh: ${dateStr}`;
 
         let resolvedCode = currentCode || 'X';
-        if (dayObj && dayObj.leave_type) {
+        if (dayObj && dayObj.credit_override !== null && dayObj.credit_override !== undefined) {
+            const ov = Number(dayObj.credit_override);
+            if (ov >= 1) resolvedCode = dayObj.probation ? 'TV' : 'X';
+            else if (ov >= 0.5) resolvedCode = dayObj.probation ? 'TV/2' : 'X/2';
+            else resolvedCode = 'V';
+        } else if (dayObj && dayObj.leave_type) {
             if (dayObj.leave_type === 'off') resolvedCode = 'OFF';
             else if (dayObj.leave_type === 'off_morning' || dayObj.leave_type === 'off_afternoon') resolvedCode = dayObj.leave_type;
         } else if (dayObj && dayObj.code) {

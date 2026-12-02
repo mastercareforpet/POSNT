@@ -121,6 +121,7 @@ class DayInput:
     probation: bool = False
     exempt: bool = False          # NV miễn chấm công: mặc định đủ công, không phạt
     no_attendance_data: bool = False  # Cả kỳ chưa có lượt quẹt vân tay nào -> để trống 0 công, 0 phạt
+    credit_override: Optional[float] = None  # Ghi đè công thủ công (1.0 / 0.5 / 0.0) mà vẫn giữ giờ quẹt thật
 
 
 def day_thresholds(b: Block, r: Rules) -> tuple:
@@ -161,13 +162,19 @@ def classify_day(d: DayInput, b: Block, r: Rules) -> DayResult:
     if d.leave == "off":
         res.code = "OFF"
         res.penalty = 0
+        res.waived = False
         return res
     if d.exempt:
         base = "TV" if d.probation else "X"
         if d.is_holiday:
             res.code = "L"
+            res.waived = False
         elif d.work_date.weekday() == 6 and b.off_sunday:
             res.code = "CN"
+            res.waived = False
+        elif d.credit_override is not None:
+            res.credit = float(d.credit_override)
+            res.code = base if res.credit >= 1.0 else (f"{base}/2" if res.credit >= 0.5 else "")
         elif d.leave in ("off_morning", "off_afternoon"):
             res.code, res.credit = f"{base}/2", 0.5
         else:
@@ -179,12 +186,13 @@ def classify_day(d: DayInput, b: Block, r: Rules) -> DayResult:
             res.penalty = 0
         elif d.is_holiday:
             res.code = "L"
+            res.waived = False
         elif d.work_date.weekday() == 6 and b.off_sunday:
             res.code = "CN"
+            res.waived = False
         else:
-            if d.leave != "off_morning":
-                res.violations.append("absent")
-            res.penalty = 0 if (d.waive or d.leave == "off_morning") else r.absent
+            res.violations.append("absent")
+            res.penalty = 0 if d.waive else r.absent
         return res
 
     start, end = b.start, b.end
@@ -216,13 +224,11 @@ def classify_day(d: DayInput, b: Block, r: Rules) -> DayResult:
 
     pen = 0
     if cin is None:
-        if d.leave != "off_morning":
-            res.violations.append("missing_in")
-            pen += r.missing_punch
+        res.violations.append("missing_in")
+        pen += r.missing_punch
     if cout is None:
-        if d.leave not in ("off_morning", "off_afternoon"):
-            res.violations.append("missing_out")
-            pen += r.missing_punch
+        res.violations.append("missing_out")
+        pen += r.missing_punch
     i_eff = cin if cin is not None else start
     o_eff = cout if cout is not None else end
     worked = max(0, o_eff - i_eff)
@@ -230,14 +236,16 @@ def classify_day(d: DayInput, b: Block, r: Rules) -> DayResult:
         worked -= b.lunch
     res.worked_min = worked
 
-    if d.leave in ("off_morning", "off_afternoon"):
+    base = "TV" if d.probation else "X"
+    if d.credit_override is not None:
+        credit = float(d.credit_override)
+        res.code = base if credit >= 1.0 else (f"{base}/2" if credit >= 0.5 else "")
+    elif d.leave in ("off_morning", "off_afternoon"):
         credit = 0.5
-        base = "TV" if d.probation else "X"
         res.code = f"{base}/2"
     else:
         full_min, half_min = day_thresholds(b, r)
         credit = 1.0 if worked >= full_min else (0.5 if worked >= half_min else 0.0)
-        base = "TV" if d.probation else "X"
         res.code = base if credit == 1.0 else (base + "/2" if credit == 0.5 else "")
     res.credit = credit
 

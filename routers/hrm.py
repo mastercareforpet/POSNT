@@ -757,13 +757,16 @@ def attendance_grid(month: str = Query(...), user=Depends(require_permission(PER
     for s in ps.payroll_staff(cur, first, last):
         block = blocks.get(s["work_block_id"])
         days = [ps.day_to_dict(d) for d in ps.build_days(cur, s, block, rules, first, last, date.today())] if block else []
-        cur.execute("SELECT work_date, punches, leave_type, waive, note, source FROM staff_attendance WHERE staff_id=? AND work_date BETWEEN ? AND ?",
+        cur.execute("SELECT work_date, punches, leave_type, credit_override, waive, note, source FROM staff_attendance WHERE staff_id=? AND work_date BETWEEN ? AND ?",
                     (s["id"], first.isoformat(), last.isoformat()))
         raw = {r["work_date"]: dict(r) for r in cur.fetchall()}
         for d in days:
             r = raw.get(d["date"]) or {}
+            is_valid_off = d.get("code") in ("OFF", "L", "CN")
             d.update({"punches": json.loads(r.get("punches") or "[]"), "leave_type": r.get("leave_type"),
-                      "waive": bool(r.get("waive")), "note": r.get("note") or "", "source": r.get("source")})
+                      "credit_override": r.get("credit_override"),
+                      "waive": False if is_valid_off else bool(r.get("waive")),
+                      "note": r.get("note") or "", "source": r.get("source")})
         out.append({"staff_id": s["id"], "name": s["name"], "employee_code": s["employee_code"] or "",
                     "block": block.name if block else "", "days": days,
                     "credit": sum(d["credit"] for d in days), "penalty": sum(d["penalty"] for d in days),
@@ -791,6 +794,7 @@ class AttendanceIn(BaseModel):
     punches: Optional[List[str]] = None
     leave_type: Optional[str] = None
     code: Optional[str] = None
+    credit_override: Optional[float] = None
     waive: bool = False
     note: Optional[str] = ""
 
@@ -800,26 +804,38 @@ def upsert_attendance(a: AttendanceIn, user=Depends(require_permission(PERM))):
     d = _date_or_none(a.work_date, "Ngày")
     lt = a.leave_type or a.code
     punches_raw = a.punches
+    credit_override = a.credit_override
+    waive_flag = int(bool(a.waive))
 
-    if lt in ("TV/2", "X/2", "off_morning", "off_afternoon"):
-        if lt == "off_morning":
-            leave_type = "off_morning"
-            if not punches_raw:
-                punches_raw = ["13:30", "18:00"]
+    if lt in ("off_morning", "off_afternoon"):
+        leave_type = lt
+        credit_override = None
+        if not punches_raw:
+            punches_raw = ["13:30", "18:00"] if lt == "off_morning" else ["08:00", "12:00"]
+    elif lt in ("TV/2", "X/2"):
+        if punches_raw:
+            leave_type = None
+            credit_override = 0.5
         else:
             leave_type = "off_afternoon"
-            if not punches_raw:
-                punches_raw = ["08:00", "12:00"]
+            credit_override = None
+            punches_raw = ["08:00", "12:00"]
     elif lt in ("X", "TV"):
         leave_type = None
+        credit_override = 1.0
         if not punches_raw:
             punches_raw = ["08:00", "17:30"]
     elif lt == "OFF" or lt == "off":
         leave_type = "off"
+        credit_override = None
         punches_raw = []
+        waive_flag = 0
     elif lt == "V":
         leave_type = None
+        credit_override = 0.0
         punches_raw = []
+    elif lt == "L":
+        raise HTTPException(400, "Ngày Lễ áp dụng chung cho toàn công ty — vui lòng thêm trong Cài đặt → Ngày Lễ")
     elif lt is None or lt == "":
         leave_type = None
     else:
@@ -828,12 +844,13 @@ def upsert_attendance(a: AttendanceIn, user=Depends(require_permission(PERM))):
     punches = sorted({to_min(p) for p in (punches_raw or []) if to_min(p) is not None})
     conn = get_db(); cur = conn.cursor()
     ps.assert_month_open(cur, d)
-    cur.execute("""INSERT INTO staff_attendance (staff_id, work_date, punches, leave_type, waive, note, source, updated_by, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, CURRENT_TIMESTAMP)
+    cur.execute("""INSERT INTO staff_attendance (staff_id, work_date, punches, leave_type, credit_override, waive, note, source, updated_by, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', ?, CURRENT_TIMESTAMP)
                    ON CONFLICT(staff_id, work_date) DO UPDATE SET punches=excluded.punches, leave_type=excluded.leave_type,
-                   waive=excluded.waive, note=excluded.note, source='manual', updated_by=excluded.updated_by, updated_at=CURRENT_TIMESTAMP""",
+                   credit_override=excluded.credit_override, waive=excluded.waive, note=excluded.note, source='manual',
+                   updated_by=excluded.updated_by, updated_at=CURRENT_TIMESTAMP""",
                 (a.staff_id, d, json.dumps([f"{p // 60:02d}:{p % 60:02d}" for p in punches]), leave_type,
-                 int(a.waive), a.note or "", _uname(user)))
+                 credit_override, waive_flag, a.note or "", _uname(user)))
     conn.commit(); conn.close()
     return {"status": "ok"}
 
@@ -1146,21 +1163,22 @@ def create_or_update_leave(l: LeaveIn, user=Depends(require_permission(PERM))):
             approved_by = excluded.approved_by
     """, (l.staff_id, d, l.leave_type, l.reason or "", approver))
 
-    # Đồng bộ sang staff_attendance (leave_type, waive=1, note=reason)
-    cur.execute("SELECT id, note FROM staff_attendance WHERE staff_id = ? AND work_date = ?", (l.staff_id, d))
+    # Đồng bộ sang staff_attendance (leave_type, note=reason; KHÔNG tự bật waive=1)
+    cur.execute("SELECT id, note, waive FROM staff_attendance WHERE staff_id = ? AND work_date = ?", (l.staff_id, d))
     att_row = cur.fetchone()
     if att_row:
+        waive_val = 0 if l.leave_type == "off" else int(att_row["waive"] or 0)
         cur.execute("""
             UPDATE staff_attendance
-            SET leave_type = ?, waive = 1,
+            SET leave_type = ?, waive = ?,
                 note = CASE WHEN (note IS NULL OR note = '') THEN ? ELSE note END,
                 updated_by = ?, updated_at = CURRENT_TIMESTAMP
             WHERE staff_id = ? AND work_date = ?
-        """, (l.leave_type, l.reason or "", _uname(user), l.staff_id, d))
+        """, (l.leave_type, waive_val, l.reason or "", _uname(user), l.staff_id, d))
     else:
         cur.execute("""
             INSERT INTO staff_attendance (staff_id, work_date, punches, leave_type, waive, note, source, updated_by, updated_at)
-            VALUES (?, ?, '[]', ?, 1, ?, 'device', ?, CURRENT_TIMESTAMP)
+            VALUES (?, ?, '[]', ?, 0, ?, 'device', ?, CURRENT_TIMESTAMP)
         """, (l.staff_id, d, l.leave_type, l.reason or "", _uname(user)))
 
     conn.commit()
@@ -1268,10 +1286,10 @@ def sync_leaves_from_sheets(user=Depends(require_permission(PERM))):
 
         cur.execute("""
             INSERT INTO staff_attendance (staff_id, work_date, punches, leave_type, waive, note, source, updated_by, updated_at)
-            VALUES (?, ?, '[]', ?, 1, ?, 'device', 'Google Sheet', CURRENT_TIMESTAMP)
+            VALUES (?, ?, '[]', ?, 0, ?, 'device', 'Google Sheet', CURRENT_TIMESTAMP)
             ON CONFLICT(staff_id, work_date) DO UPDATE SET
                 leave_type = excluded.leave_type,
-                waive = 1,
+                waive = CASE WHEN excluded.leave_type = 'off' THEN 0 ELSE staff_attendance.waive END,
                 note = CASE WHEN (staff_attendance.note IS NULL OR staff_attendance.note = '') THEN excluded.note ELSE staff_attendance.note END,
                 updated_at = CURRENT_TIMESTAMP
         """, (st["id"], work_date, leave_type, reason))

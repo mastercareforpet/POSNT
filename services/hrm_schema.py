@@ -121,6 +121,7 @@ def ensure_hrm_schema(cur):
         work_date TEXT NOT NULL,
         punches TEXT NOT NULL DEFAULT '[]',
         leave_type TEXT CHECK(leave_type IS NULL OR leave_type IN ('off','off_morning','off_afternoon')),
+        credit_override REAL,
         waive INTEGER NOT NULL DEFAULT 0,
         note TEXT,
         source TEXT NOT NULL DEFAULT 'device' CHECK(source IN ('device','manual')),
@@ -128,6 +129,9 @@ def ensure_hrm_schema(cur):
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(staff_id, work_date)
     )""")
+    cur.execute("PRAGMA table_info(staff_attendance)")
+    if "credit_override" not in {c[1] for c in cur.fetchall()}:
+        cur.execute("ALTER TABLE staff_attendance ADD COLUMN credit_override REAL")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_staff_attendance_date ON staff_attendance(work_date)")
 
     cur.execute("""
@@ -241,3 +245,9 @@ def ensure_hrm_schema(cur):
                     (s["name"], s["phone"] or "", s["is_active"] if s["is_active"] is not None else 1, s["role"] or "Thợ Spa", s["id"]),
                 )
         cur.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('hrm_spa_staff_merged_v1', '1')")
+
+    # Tắt cờ waive=1 từng bị tự động gán cho các ngày có đơn Xin Off trước đây
+    cur.execute("SELECT 1 FROM settings WHERE key = 'hrm_reset_leave_auto_waive_v1'")
+    if not cur.fetchone():
+        cur.execute("UPDATE staff_attendance SET waive = 0 WHERE waive = 1 AND leave_type IS NOT NULL")
+        cur.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('hrm_reset_leave_auto_waive_v1', '1')")

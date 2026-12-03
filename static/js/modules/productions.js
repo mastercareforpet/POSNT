@@ -9918,6 +9918,10 @@
                             <div class="text-xs text-slate-400 font-normal">${fundText}</div>
                         </td>
                         <td class="p-3 text-right">
+                            ${o.status === 'CANCELLED' ? `
+                            <div class="text-xs font-semibold text-rose-600">🚫 Đã hủy đơn</div>
+                            <div class="font-mono text-xs text-slate-400">Đã hoàn tác cọc/TT (0 đ)</div>
+                            ` : `
                             <div class="w-full bg-slate-200 rounded-full h-1.5 mb-1 overflow-hidden">
                                 <div class="${pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500'} h-1.5 rounded-full" style="width: ${pct}%"></div>
                             </div>
@@ -9927,6 +9931,7 @@
                             <div class="font-mono text-xs ${remainingAmt > 0 ? 'text-rose-600 font-medium' : 'text-emerald-600 font-bold'}">
                                 ${remainingAmt > 0 ? `Còn: ${formatMoney(remainingAmt)} (${100 - pct}%)` : '✅ Đã xong (0 đ)'}
                             </div>
+                            `}
                         </td>
                         <td class="p-3 text-center">
                             ${statusBadge}

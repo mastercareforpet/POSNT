@@ -194,10 +194,12 @@ def test_fifo_excludes_cancelled_draft_pending_and_sorts_by_created_at():
 
         # 6. init_db() dọn sạch nợ tồn trên 2 đơn hủy cũ
         init_db()
-        cur.execute("SELECT debt_amount FROM purchases WHERE id = ?", (po_cancel_id,))
-        assert cur.fetchone()["debt_amount"] == 0
-        cur.execute("SELECT remaining_payment FROM oem_orders WHERE id = ?", (oem_cancel_id,))
-        assert cur.fetchone()["remaining_payment"] == 0
+        cur.execute("SELECT debt_amount, paid_amount FROM purchases WHERE id = ?", (po_cancel_id,))
+        r_c_po = cur.fetchone()
+        assert r_c_po["debt_amount"] == 0 and r_c_po["paid_amount"] == 0
+        cur.execute("SELECT remaining_payment, deposit_amount FROM oem_orders WHERE id = ?", (oem_cancel_id,))
+        r_c_oem = cur.fetchone()
+        assert r_c_oem["remaining_payment"] == 0 and r_c_oem["deposit_amount"] == 0
     finally:
         if conn is not None and supp_id is not None:
             cur = conn.cursor()
@@ -208,6 +210,121 @@ def test_fifo_excludes_cancelled_draft_pending_and_sorts_by_created_at():
             cur.execute("DELETE FROM cashbook WHERE contact_id = ?", (supp_id,))
             cur.execute("DELETE FROM purchases WHERE supplier_id = ?", (supp_id,))
             cur.execute("DELETE FROM oem_orders WHERE partner_id = ?", (supp_id,))
+            cur.execute("DELETE FROM contacts WHERE id = ?", (supp_id,))
+            conn.commit()
+            conn.close()
+        app.dependency_overrides = saved_overrides
+
+
+def test_cancel_order_resets_paid_amount_and_cleans_legacy_vouchers():
+    saved_overrides = dict(app.dependency_overrides)
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_current_user] = lambda: {"id": 1, "name": "Admin", "role": "owner"}
+
+    conn = None
+    supp_id = None
+    try:
+        init_db()
+        conn = get_db()
+        cur = conn.cursor()
+
+        cur.execute("DELETE FROM contacts WHERE name = 'NCC Cancel Paid Test'")
+        cur.execute("INSERT INTO contacts (name, type, debt) VALUES ('NCC Cancel Paid Test', 'supplier', 0)")
+        supp_id = cur.lastrowid
+
+        # 1. PO chờ nhận đã trả 100% (960.012đ) -> hủy đơn phải hủy mềm phiếu chi & đưa paid_amount = 0
+        cur.execute(
+            """
+            INSERT INTO purchases (code, supplier_id, warehouse_id, total_amount, paid_amount, debt_amount, status, fund_source)
+            VALUES ('PN-CANCEL-PAID-01', ?, 1, 960012, 960012, 0, 'pending', 'COMPANY')
+            """,
+            (supp_id,),
+        )
+        po_id = cur.lastrowid
+        cur.execute(
+            """
+            INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, fund_source)
+            VALUES ('PC-CANCEL-PAID-01', 'out', 'Chi tiền nhập hàng', 960012, ?, 'purchase', ?, 'COMPANY')
+            """,
+            (supp_id, po_id),
+        )
+        cb_po_id = cur.lastrowid
+        conn.commit()
+
+        res_del_po = client.delete("/api/purchases/PN-CANCEL-PAID-01")
+        assert res_del_po.status_code == 200, res_del_po.text
+
+        cur.execute("SELECT status, paid_amount, debt_amount FROM purchases WHERE id = ?", (po_id,))
+        r_po = cur.fetchone()
+        assert r_po["status"] == "cancelled"
+        assert r_po["paid_amount"] == 0
+        assert r_po["debt_amount"] == 0
+
+        cur.execute("SELECT status FROM cashbook WHERE id = ?", (cb_po_id,))
+        assert cur.fetchone()["status"] == "cancelled"
+
+        # list_purchases không gắn cashbook_code đã hủy
+        res_list = client.get("/api/purchases?status=cancelled&limit=200")
+        assert res_list.status_code == 200
+        po_listed = next(x for x in res_list.json() if x["id"] == po_id)
+        assert po_listed["cashbook_code"] is None
+
+        # 2. Đơn hủy cũ trước 27/11 vẫn còn paid_amount > 0 và phiếu chi active ->
+        #    (a) nếu xóa tay phiếu chi thì paid_amount phải giảm về 0
+        cur.execute(
+            """
+            INSERT INTO purchases (code, supplier_id, warehouse_id, total_amount, paid_amount, debt_amount, status, fund_source)
+            VALUES ('PN-LEGACY-PAID-02', ?, 1, 500000, 500000, 0, 'cancelled', 'COMPANY')
+            """,
+            (supp_id,),
+        )
+        po_legacy_id = cur.lastrowid
+        cur.execute(
+            """
+            INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, fund_source)
+            VALUES ('PC-LEGACY-PAID-02', 'out', 'Chi tiền nhập hàng', 500000, ?, 'purchase', ?, 'COMPANY')
+            """,
+            (supp_id, po_legacy_id),
+        )
+        cb_legacy_id = cur.lastrowid
+        conn.commit()
+
+        res_del_cb = client.delete(f"/api/cashbook/{cb_legacy_id}")
+        assert res_del_cb.status_code == 200, res_del_cb.text
+        cur.execute("SELECT paid_amount, debt_amount FROM purchases WHERE id = ?", (po_legacy_id,))
+        r_leg = cur.fetchone()
+        assert r_leg["paid_amount"] == 0 and r_leg["debt_amount"] == 0
+
+        #    (b) nếu chưa xóa phiếu chi thì init_db() tự dọn paid_amount = 0 & hủy mềm phiếu chi cũ
+        cur.execute(
+            """
+            INSERT INTO purchases (code, supplier_id, warehouse_id, total_amount, paid_amount, debt_amount, status, fund_source)
+            VALUES ('PN-LEGACY-INIT-03', ?, 1, 700000, 700000, 700000, 'cancelled', 'COMPANY')
+            """,
+            (supp_id,),
+        )
+        po_init_id = cur.lastrowid
+        cur.execute(
+            """
+            INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, fund_source)
+            VALUES ('PC-LEGACY-INIT-03', 'out', 'Chi tiền nhập hàng', 700000, ?, 'purchase', ?, 'COMPANY')
+            """,
+            (supp_id, po_init_id),
+        )
+        cb_init_id = cur.lastrowid
+        conn.commit()
+
+        init_db()
+        cur.execute("SELECT paid_amount, debt_amount FROM purchases WHERE id = ?", (po_init_id,))
+        r_init = cur.fetchone()
+        assert r_init["paid_amount"] == 0 and r_init["debt_amount"] == 0
+        cur.execute("SELECT status FROM cashbook WHERE id = ?", (cb_init_id,))
+        assert cur.fetchone()["status"] == "cancelled"
+    finally:
+        if conn is not None and supp_id is not None:
+            cur = conn.cursor()
+            cur.execute("DELETE FROM cashbook WHERE contact_id = ?", (supp_id,))
+            cur.execute("DELETE FROM purchases WHERE supplier_id = ?", (supp_id,))
             cur.execute("DELETE FROM contacts WHERE id = ?", (supp_id,))
             conn.commit()
             conn.close()

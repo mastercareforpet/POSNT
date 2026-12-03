@@ -665,13 +665,6 @@ def delete_cashbook_voucher(
         raise HTTPException(status_code=404, detail="Không tìm thấy phiếu thu chi")
 
     current = dict(row)
-    if (current.get("status") or "active") == "cancelled":
-        # Phiếu đã hủy theo đơn: công nợ/đơn đã được xử lý lúc hủy đơn -> chỉ xóa dòng, không hoàn tác lần 2.
-        cur.execute("DELETE FROM cashbook_allocations WHERE cashbook_id = ?", (voucher_id,))
-        cur.execute("DELETE FROM cashbook WHERE id = ?", (voucher_id,))
-        conn.commit()
-        conn.close()
-        return {"success": True, "message": "Đã xóa phiếu đã hủy"}
     cb_type = (current.get("type") or "").lower()
     ref_type = (current.get("ref_type") or "").lower()
     ref_id = current.get("ref_id")
@@ -680,6 +673,19 @@ def delete_cashbook_voucher(
     contact_id = current.get("contact_id")
     fund_src = (current.get("fund_source") or "COMPANY").upper()
     code = current.get("code") or ""
+
+    if (current.get("status") or "active") == "cancelled":
+        # Phiếu đã hủy theo đơn: công nợ đã được xử lý lúc hủy đơn -> chỉ xóa dòng, đồng thời đảm bảo
+        # paid_amount / deposit_amount trên đơn hủy cũ không bị kẹt > 0.
+        if ref_type == "purchase" and ref_id and amount > 0:
+            cur.execute("UPDATE purchases SET paid_amount = MAX(0.0, paid_amount - ?) WHERE id = ?", (amount, ref_id))
+        elif ref_type == "oem_order" and ref_id and amount > 0:
+            cur.execute("UPDATE oem_orders SET deposit_amount = MAX(0.0, deposit_amount - ?) WHERE id = ?", (amount, ref_id))
+        cur.execute("DELETE FROM cashbook_allocations WHERE cashbook_id = ?", (voucher_id,))
+        cur.execute("DELETE FROM cashbook WHERE id = ?", (voucher_id,))
+        conn.commit()
+        conn.close()
+        return {"success": True, "message": "Đã xóa phiếu đã hủy"}
 
     # Chặn xóa trực tiếp phiếu thu của đơn hàng bán lẻ tại Sổ Quỹ
     if ref_type == "order":
@@ -716,21 +722,27 @@ def delete_cashbook_voucher(
                 if alloc["order_type"] == "PURCHASE" and alloc["order_id"]:
                     cur.execute("SELECT status FROM purchases WHERE id = ?", (alloc["order_id"],))
                     po_row = cur.fetchone()
-                    if po_row and not is_po_cancelled(po_row["status"]):
-                        cur.execute("""
-                            UPDATE purchases
-                            SET debt_amount = debt_amount + ?, paid_amount = MAX(0.0, paid_amount - ?)
-                            WHERE id = ?
-                        """, (a_amount, a_amount, alloc["order_id"]))
+                    if po_row:
+                        if is_po_cancelled(po_row["status"]):
+                            cur.execute("UPDATE purchases SET paid_amount = MAX(0.0, paid_amount - ?) WHERE id = ?", (a_amount, alloc["order_id"]))
+                        else:
+                            cur.execute("""
+                                UPDATE purchases
+                                SET debt_amount = debt_amount + ?, paid_amount = MAX(0.0, paid_amount - ?)
+                                WHERE id = ?
+                            """, (a_amount, a_amount, alloc["order_id"]))
                 elif alloc["order_type"] == "OEM" and alloc["order_id"]:
                     cur.execute("SELECT status FROM oem_orders WHERE id = ?", (alloc["order_id"],))
                     oem_row = cur.fetchone()
-                    if oem_row and not is_oem_cancelled(oem_row["status"]):
-                        cur.execute("""
-                            UPDATE oem_orders
-                            SET remaining_payment = remaining_payment + ?, deposit_amount = MAX(0.0, deposit_amount - ?)
-                            WHERE id = ?
-                        """, (a_amount, a_amount, alloc["order_id"]))
+                    if oem_row:
+                        if is_oem_cancelled(oem_row["status"]):
+                            cur.execute("UPDATE oem_orders SET deposit_amount = MAX(0.0, deposit_amount - ?) WHERE id = ?", (a_amount, alloc["order_id"]))
+                        else:
+                            cur.execute("""
+                                UPDATE oem_orders
+                                SET remaining_payment = remaining_payment + ?, deposit_amount = MAX(0.0, deposit_amount - ?)
+                                WHERE id = ?
+                            """, (a_amount, a_amount, alloc["order_id"]))
                 else:  # INITIAL_DEBT
                     if contact_id:
                         if fund_src == "PERSONAL":
@@ -750,24 +762,30 @@ def delete_cashbook_voucher(
         elif ref_type == "purchase" and ref_id and amount > 0:
             cur.execute("SELECT status FROM purchases WHERE id = ?", (ref_id,))
             po_row = cur.fetchone()
-            if po_row and not is_po_cancelled(po_row["status"]):
-                cur.execute("""
-                    UPDATE purchases 
-                    SET debt_amount = debt_amount + ?, paid_amount = MAX(0.0, paid_amount - ?)
-                    WHERE id = ?
-                """, (amount, amount, ref_id))
+            if po_row:
+                if is_po_cancelled(po_row["status"]):
+                    cur.execute("UPDATE purchases SET paid_amount = MAX(0.0, paid_amount - ?) WHERE id = ?", (amount, ref_id))
+                else:
+                    cur.execute("""
+                        UPDATE purchases 
+                        SET debt_amount = debt_amount + ?, paid_amount = MAX(0.0, paid_amount - ?)
+                        WHERE id = ?
+                    """, (amount, amount, ref_id))
             if contact_id:
                 sync_supplier_debt(cur, contact_id)
 
         elif ref_type == "oem_order" and ref_id and amount > 0:
             cur.execute("SELECT status FROM oem_orders WHERE id = ?", (ref_id,))
             oem_row = cur.fetchone()
-            if oem_row and not is_oem_cancelled(oem_row["status"]):
-                cur.execute("""
-                    UPDATE oem_orders 
-                    SET remaining_payment = remaining_payment + ?, deposit_amount = MAX(0.0, deposit_amount - ?)
-                    WHERE id = ?
-                """, (amount, amount, ref_id))
+            if oem_row:
+                if is_oem_cancelled(oem_row["status"]):
+                    cur.execute("UPDATE oem_orders SET deposit_amount = MAX(0.0, deposit_amount - ?) WHERE id = ?", (amount, ref_id))
+                else:
+                    cur.execute("""
+                        UPDATE oem_orders 
+                        SET remaining_payment = remaining_payment + ?, deposit_amount = MAX(0.0, deposit_amount - ?)
+                        WHERE id = ?
+                    """, (amount, amount, ref_id))
             if contact_id:
                 sync_supplier_debt(cur, contact_id)
 

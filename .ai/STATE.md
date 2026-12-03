@@ -17,9 +17,9 @@
   - Chi tinh no thuc te & cho phep FIFO tru vao don **da nhan hang** (`purchases`: `received`, `oem_orders`: `RECEIVED`/`COMPLETED`), loai bo hoan toan `cancelled`/`CANCELLED`, `draft`/`DRAFT`, `pending`/`DEPOSITED`.
   - Gop chung PO + OEM sap theo `COALESCE(created_at, '') ASC, id ASC` khi tra no gop FIFO.
   - Dong bo `POST /api/contacts/{id}/pay-debt` (Danh ba NCC), `POST /api/cashflow-debts/pay-supplier`, `GET /api/contacts?type=supplier`, `GET /api/contacts/export-excel`, `GET /api/contacts/{id}`, `GET /api/cashflow-debts/suppliers`, `GET /api/cashflow-debts/summary` dung chung `fund_source` & `PO_DEBT_WHERE`/`OEM_DEBT_WHERE`; cap nhat `static/js/modules/contacts.js` (`openPayDebtModal`) hien tach quy Cty/Ca nhan va tu chon quy/tai khoan phu hop.
-  - `delete_purchase` set `debt_amount = 0` khi huy, khong tru nham vao `initial_debt_*`; `pay_purchase_debt` khong tru vao `initial_debt_*`; `pay_single_order_debt` chan don huy/nhap/chua nhan; `delete_cashbook_voucher` khong hoan no len don da huy; `database.py:init_db()` don `debt_amount=0`/`remaining_payment=0` tren don huy cu va dong bo `contacts.debt`.
-- **Kiem thu:** `tests/test_supplier_fifo_excludes_cancelled_and_unreceived.py` + 7 bo test cong no/cashbook/OEM/huy don/security: 13/13 pass; `node --check static/js/modules/contacts.js` OK.
-- **Can lam tiep:** Push `merge-main-into-cloudflare` va deploy len Cloudflare (`cd cloudflare && python build.py && npx wrangler deploy`) cho `pos-mcare` & `pos-petnt`.
+  - `delete_purchase` set `debt_amount = 0, paid_amount = 0` khi huy (tuong tu `delete_oem_order` set `remaining_payment = 0, deposit_amount = 0, payment_status = 'UNPAID'`); `pay_purchase_debt` khong tru vao `initial_debt_*`; `pay_single_order_debt` chan don huy/nhap/chua nhan; `list_purchases` loc bo `cashbook` da huy khi lay `cashbook_code`; `delete_cashbook_voucher` giam `paid_amount`/`deposit_amount` ke ca khi don da `cancelled`; `database.py:init_db()` don `debt_amount=0`/`paid_amount=0`/`remaining_payment=0`/`deposit_amount=0` va huy mem phieu chi cu gan don huy truoc 27/11; UI `purchases.js` & `productions.js` hien `Da huy don` o cot thanh toan va an nut `Huy phieu` tren dong da huy.
+- **Kiem thu:** `tests/test_supplier_fifo_excludes_cancelled_and_unreceived.py` + 7 bo test cong no/cashbook/OEM/huy don/security: 14/14 pass; `node --check` `contacts.js`, `purchases.js`, `productions.js` OK.
+- **Deploy:** Da deploy ca `pos-mcare` va `pos-petnt` len Cloudflare.
 
 ---
 

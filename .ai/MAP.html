@@ -850,7 +850,7 @@
       { id: 'prod-image-upload-pos', cat: 'UI', title: 'Ảnh hàng hóa nén WebP <=300px (Chọn file / Ctrl+V / URL) trên Kho & POS', done: true, note: 'Lưu products.image_url, tự nén canvas WebP ~15KB, hiển thị ở bảng Kho tổng hợp, gợi ý tìm kiếm POS, giỏ hàng POS và phóng to ảnh' },
       { id: 'kiotviet-excel-sync', cat: 'Logic', title: 'Đồng Bộ File Excel KiotViet 2-Pass (935 SP gốc + 110 ĐVT quy đổi + 817 ảnh CDN)', done: true, note: 'Tách Pass 1 (SP gốc, ghi đè tồn kho chuẩn, nạp ảnh CDN đầu tiên, tự tạo nhóm hàng) và Pass 2 (gộp Mã ĐVT Cơ bản + Quy đổi vào item_units)' },
       { id: 'kiotviet-pricelist-multi-sync', cat: 'Logic', title: 'Đồng Bộ File Bảng Giá Tổng Hợp KiotViet Đa Cột (BangGia_KV)', done: true, note: 'Tự nhận diện 5 cột bảng giá trong 1 file, tự tạo 5 Bảng giá + 5 Hạng khách hàng (Nội bộ, Diamond, Gold, Titan, Đại lý), chỉ lưu các mức giá khác Bảng giá chung' },
-      { id: 'supplier-fifo-debt-sync', cat: 'Logic', title: 'Chuẩn Hóa Công Nợ & Trả Nợ FIFO Nhà Cung Cấp (PO + OEM + Danh Bạ)', done: true, note: 'Chỉ trừ đơn đã nhận hàng (loại bỏ hủy/nháp/chờ nhận), xếp chung PO+OEM theo created_at ASC, đồng bộ chia quỹ theo fund_source và cashbook_allocations trên cả Danh bạ NCC và Dòng Tiền' }
+      { id: 'supplier-fifo-debt-sync', cat: 'Logic', title: 'Chuẩn Hóa Công Nợ & Trả Nợ FIFO Nhà Cung Cấp (PO + OEM + Danh Bạ)', done: true, note: 'Chỉ trừ đơn đã nhận hàng (loại bỏ hủy/nháp/chờ nhận), xếp chung PO+OEM theo created_at ASC, đồng bộ chia quỹ theo fund_source và cashbook_allocations trên cả Danh bạ NCC và Dòng Tiền; reset paid_amount/deposit_amount = 0 và dọn phiếu chi cũ khi hủy đơn' }
     ];
 
     let tasks = [];

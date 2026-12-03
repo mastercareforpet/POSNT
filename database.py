@@ -2722,10 +2722,22 @@ def init_db():
     except Exception:
         pass
 
-    # Dọn nợ tồn trên các đơn đã hủy (dữ liệu cũ trước bản vá) và đồng bộ lại contacts.debt theo đơn đã nhận
+    # Dọn nợ tồn, số đã trả và phiếu chi cũ còn active trên các đơn đã hủy (dữ liệu trước bản vá) + đồng bộ contacts.debt
     try:
-        cur.execute("UPDATE purchases SET debt_amount = 0 WHERE LOWER(COALESCE(status, '')) = 'cancelled' AND COALESCE(debt_amount, 0) != 0")
-        cur.execute("UPDATE oem_orders SET remaining_payment = 0 WHERE UPPER(COALESCE(status, '')) = 'CANCELLED' AND COALESCE(remaining_payment, 0) != 0")
+        cur.execute("UPDATE purchases SET debt_amount = 0, paid_amount = 0 WHERE LOWER(COALESCE(status, '')) = 'cancelled' AND (COALESCE(debt_amount, 0) != 0 OR COALESCE(paid_amount, 0) != 0)")
+        cur.execute("UPDATE oem_orders SET remaining_payment = 0, deposit_amount = 0, payment_status = 'UNPAID' WHERE UPPER(COALESCE(status, '')) = 'CANCELLED' AND (COALESCE(remaining_payment, 0) != 0 OR COALESCE(deposit_amount, 0) != 0)")
+        cur.execute("""
+            UPDATE cashbook
+            SET status = 'cancelled',
+                cancelled_at = COALESCE(cancelled_at, CURRENT_TIMESTAMP),
+                cancel_reason = COALESCE(cancel_reason, 'Đồng bộ hủy theo đơn đã hủy'),
+                note = COALESCE(note, '') || ' (Đã hủy theo đơn)'
+            WHERE COALESCE(status, 'active') != 'cancelled'
+              AND (
+                  (ref_type = 'purchase' AND ref_id IN (SELECT id FROM purchases WHERE LOWER(COALESCE(status, '')) = 'cancelled'))
+                  OR (ref_type = 'oem_order' AND ref_id IN (SELECT id FROM oem_orders WHERE UPPER(COALESCE(status, '')) = 'CANCELLED'))
+              )
+        """)
         cur.execute("""
             UPDATE contacts 
             SET debt = ROUND(

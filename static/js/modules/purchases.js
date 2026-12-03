@@ -1360,6 +1360,10 @@
                                 <div class="text-xs text-slate-400 font-normal">${fundText}</div>
                             </td>
                             <td class="p-3 text-right">
+                                ${p.status === 'cancelled' ? `
+                                <div class="text-xs font-semibold text-rose-600">🚫 Đã hủy đơn</div>
+                                <div class="font-mono text-xs text-slate-400">Đã hoàn tác thanh toán (0 đ)</div>
+                                ` : `
                                 <div class="w-full bg-slate-200 rounded-full h-1.5 mb-1 overflow-hidden">
                                     <div class="${pct >= 100 ? 'bg-emerald-500' : 'bg-amber-500'} h-1.5 rounded-full" style="width: ${pct}%"></div>
                                 </div>
@@ -1370,6 +1374,7 @@
                                 <div class="font-mono text-xs ${debtAmt > 0 ? 'text-rose-600 font-medium' : 'text-emerald-600 font-bold'}">
                                     ${debtAmt > 0 ? `Còn nợ: ${formatMoney(debtAmt)} (${100 - pct}%)` : '✅ Đã xong (0 đ)'}
                                 </div>
+                                `}
                             </td>
                             <td class="p-3 text-center">
                                 ${statusBadge}
@@ -1398,11 +1403,12 @@
                                                     <span>✏️</span> <span>Sửa đơn</span>
                                                 </button>` : ''}
                                             </div>
+                                            ${p.status !== 'cancelled' ? `
                                             <div class="py-0.5">
                                                 <button type="button" onclick="closeAllPurchaseActionMenus(); deletePurchaseOrder('${escapeHtml(p.code)}')" class="w-full px-3 py-1.5 hover:bg-rose-50 flex items-center gap-2 text-rose-600 font-bold">
                                                     <span>🗑️</span> <span>Hủy phiếu</span>
                                                 </button>
-                                            </div>
+                                            </div>` : ''}
                                         </div>
                                     </div>
                                 </div>

@@ -106,9 +106,9 @@ def list_purchases(limit: int = 50, status: Optional[str] = None):
     query = '''
     SELECT p.*, c.name as supplier_name, c.phone as supplier_phone, w.name as warehouse_name,
            (SELECT COUNT(*) FROM purchase_items WHERE purchase_id = p.id) as item_count,
-           (SELECT cb.code FROM cashbook cb WHERE cb.ref_type = 'purchase' AND cb.ref_id = p.id ORDER BY cb.id DESC LIMIT 1) as cashbook_code,
-           (SELECT cb.id FROM cashbook cb WHERE cb.ref_type = 'purchase' AND cb.ref_id = p.id ORDER BY cb.id DESC LIMIT 1) as cashbook_id,
-           (SELECT COUNT(*) FROM cashbook cb WHERE cb.ref_type = 'purchase' AND cb.ref_id = p.id) as cashbook_count
+           (SELECT cb.code FROM cashbook cb WHERE cb.ref_type = 'purchase' AND cb.ref_id = p.id AND COALESCE(cb.status, 'active') != 'cancelled' ORDER BY cb.id DESC LIMIT 1) as cashbook_code,
+           (SELECT cb.id FROM cashbook cb WHERE cb.ref_type = 'purchase' AND cb.ref_id = p.id AND COALESCE(cb.status, 'active') != 'cancelled' ORDER BY cb.id DESC LIMIT 1) as cashbook_id,
+           (SELECT COUNT(*) FROM cashbook cb WHERE cb.ref_type = 'purchase' AND cb.ref_id = p.id AND COALESCE(cb.status, 'active') != 'cancelled') as cashbook_count
     FROM purchases p
     LEFT JOIN contacts c ON p.supplier_id = c.id
     LEFT JOIN warehouses w ON p.warehouse_id = w.id
@@ -1079,9 +1079,9 @@ def delete_purchase(code: str, req: Optional[PurchaseCancelRequest] = None, user
         else:
             user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
             now_vn = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            # Đưa debt_amount = 0 khi hủy (khớp với oem_orders.remaining_payment = 0), tuyệt đối không trừ nhầm vào initial_debt_*
+            # Đưa cả debt_amount và paid_amount về 0 khi hủy (vết tiền cũ giữ ở cashbook đã hủy mềm)
             cur.execute('''
-            UPDATE purchases SET status = 'cancelled', debt_amount = 0, cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
+            UPDATE purchases SET status = 'cancelled', debt_amount = 0, paid_amount = 0, cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
             WHERE id = ?
             ''', (now_vn, user_name, ((req.reason if req else None) or '').strip() or None, p["id"]))
 

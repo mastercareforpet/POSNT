@@ -664,9 +664,9 @@ def delete_oem_order(order_id: int, req: Optional[OEMOrderCancelRequest] = None,
                 ((req.reason if req else None) or "").strip(), user_name_cb,
             )
 
-        # Đơn hủy không còn nợ: đưa còn nợ về 0 để mọi màn công nợ/dự báo không đếm lại.
+        # Đơn hủy không còn nợ và không còn trạng thái đã trả: đưa cả remaining_payment và deposit_amount về 0.
         if status != "DRAFT":
-            cur.execute("UPDATE oem_orders SET remaining_payment = 0 WHERE id = ?", (order_id,))
+            cur.execute("UPDATE oem_orders SET remaining_payment = 0, deposit_amount = 0, payment_status = 'UNPAID' WHERE id = ?", (order_id,))
 
         # 3. Nháp (DRAFT) chưa có tác động tiền/kho -> xóa thẳng như trước, không cần giữ lịch sử.
         # Đơn đã đặt cọc/nhận hàng -> soft-cancel (giữ bản ghi + audit trail để xem lại lịch sử).

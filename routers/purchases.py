@@ -1061,15 +1061,6 @@ def delete_purchase(code: str, req: Optional[PurchaseCancelRequest] = None, user
                     VALUES ('product', ?, ?, 'ADJUST', ?, ?, ?)
                     ''', (item["product_id"], p["warehouse_id"], -item["quantity"], bal_p_after, f"Hủy phiếu nhập {code}"))
 
-            # Hoàn lại công nợ NCC (tổng + đúng quỹ cá nhân/công ty theo fund_source gốc của phiếu)
-            if p["debt_amount"] > 0 and p["supplier_id"]:
-                cur.execute("UPDATE contacts SET debt = MAX(0, debt - ?) WHERE id = ?", (p["debt_amount"], p["supplier_id"]))
-                fund_source_orig = (p["fund_source"] or "PERSONAL").upper()
-                if fund_source_orig == "PERSONAL":
-                    cur.execute("UPDATE contacts SET initial_debt_personal = MAX(0.0, initial_debt_personal - ?) WHERE id = ?", (p["debt_amount"], p["supplier_id"]))
-                else:
-                    cur.execute("UPDATE contacts SET initial_debt_company = MAX(0.0, initial_debt_company - ?) WHERE id = ?", (p["debt_amount"], p["supplier_id"]))
-
         # Hủy MỀM mọi phiếu chi/thu của phiếu nhập (đã nhận HOẶC chờ nhận nhưng đã trả tiền/cọc):
         # loại khỏi số dư, tổng thu chi, báo cáo ca; vẫn hiện trong sổ quỹ (gạch ngang, "Đã hủy").
         # Phần trả nợ gộp nhiều phiếu chỉ rút đúng phần của phiếu này.
@@ -1088,10 +1079,15 @@ def delete_purchase(code: str, req: Optional[PurchaseCancelRequest] = None, user
         else:
             user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
             now_vn = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            # Đưa debt_amount = 0 khi hủy (khớp với oem_orders.remaining_payment = 0), tuyệt đối không trừ nhầm vào initial_debt_*
             cur.execute('''
-            UPDATE purchases SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
+            UPDATE purchases SET status = 'cancelled', debt_amount = 0, cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
             WHERE id = ?
             ''', (now_vn, user_name, ((req.reason if req else None) or '').strip() or None, p["id"]))
+
+        if p["supplier_id"]:
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, p["supplier_id"])
 
         conn.commit()
     except HTTPException:
@@ -1206,8 +1202,11 @@ def pay_purchase_debt(code: str, req: PurchasePayRequest, user=Depends(require_p
         p = cur.fetchone()
         if not p:
             raise HTTPException(status_code=404, detail="Không tìm thấy phiếu nhập")
-        if p["status"] == "cancelled":
+        po_status_norm = (p["status"] or "").strip().lower()
+        if po_status_norm == "cancelled":
             raise HTTPException(status_code=400, detail="Phiếu nhập đã bị hủy, không thể thanh toán!")
+        if po_status_norm == "draft":
+            raise HTTPException(status_code=400, detail="Phiếu nhập đang là bản nháp, không thể thanh toán!")
 
         current_debt = float(p["debt_amount"] or 0.0)
         if req.amount > current_debt + 100:  # dung sai 100đ
@@ -1226,13 +1225,10 @@ def pay_purchase_debt(code: str, req: PurchasePayRequest, user=Depends(require_p
             WHERE id = ?
         """, (new_paid, new_debt, user_name, now_vn, p["id"]))
 
-        # Giảm công nợ NCC
+        # Đồng bộ lại tổng công nợ NCC (tuyệt đối không trừ nhầm vào initial_debt_*)
         if p["supplier_id"]:
-            fund_source = (req.fund_source or p["fund_source"] or "PERSONAL").upper()
-            if fund_source == "PERSONAL":
-                cur.execute("UPDATE contacts SET debt = MAX(0.0, debt - ?), initial_debt_personal = MAX(0.0, initial_debt_personal - ?) WHERE id = ?", (pay_amount, pay_amount, p["supplier_id"]))
-            else:
-                cur.execute("UPDATE contacts SET debt = MAX(0.0, debt - ?), initial_debt_company = MAX(0.0, initial_debt_company - ?) WHERE id = ?", (pay_amount, pay_amount, p["supplier_id"]))
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, p["supplier_id"])
 
         # Lập phiếu chi cashbook
         cb_code = generate_cashbook_code(cur, "PC-NH")

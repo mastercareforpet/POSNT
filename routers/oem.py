@@ -1133,21 +1133,22 @@ def get_cashflow_forecast(days: int = 30):
 
 @router.get("/api/cashflow-debts/summary")
 def get_cashflow_debts_summary():
+    from services.supplier_debt_service import PO_DEBT_WHERE, OEM_DEBT_WHERE
     conn = get_db()
     cur = conn.cursor()
     
-    # Tổng nợ NCC (gộp cả đơn mua PO, đơn gia công OEM và nợ đầu kỳ còn nợ)
-    cur.execute("""
+    # Tổng nợ NCC thực tế (đơn PO/OEM đã nhận hàng + nợ đầu kỳ còn nợ)
+    cur.execute(f"""
         SELECT 
             COALESCE((
                 SELECT SUM(p.debt_amount) 
                 FROM purchases p 
-                WHERE p.debt_amount > 0 AND p.status != 'cancelled'
+                WHERE {PO_DEBT_WHERE}
             ), 0) + 
             COALESCE((
                 SELECT SUM(o.remaining_payment) 
                 FROM oem_orders o 
-                WHERE o.remaining_payment > 0 AND o.status != 'CANCELLED'
+                WHERE {OEM_DEBT_WHERE}
             ), 0) +
             COALESCE((
                 SELECT SUM(COALESCE(initial_debt_company, 0) + COALESCE(initial_debt_personal, 0))
@@ -1184,38 +1185,39 @@ def get_cashflow_debts_summary():
 
 @router.get("/api/cashflow-debts/suppliers")
 def list_debt_suppliers():
+    from services.supplier_debt_service import PO_DEBT_WHERE, OEM_DEBT_WHERE, fund_company_sql, fund_personal_sql
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("""
+    cur.execute(f"""
         SELECT 
             c.id, c.name, c.phone, c.address, 
             COALESCE(c.debt, 0) as initial_debt,
             COALESCE(c.initial_debt_company, 0) as initial_debt_company,
             COALESCE(c.initial_debt_personal, 0) as initial_debt_personal,
             w.name as warehouse_name,
-            (SELECT COUNT(*) FROM purchases p WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled') as po_debt_count,
-            (SELECT COUNT(*) FROM oem_orders o WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED') as oem_debt_count,
+            (SELECT COUNT(*) FROM purchases p WHERE p.supplier_id = c.id AND {PO_DEBT_WHERE}) as po_debt_count,
+            (SELECT COUNT(*) FROM oem_orders o WHERE o.partner_id = c.id AND {OEM_DEBT_WHERE}) as oem_debt_count,
             
-            -- Nợ Quỹ Cty: theo đúng fund_source đã chọn lúc tạo/trả phiếu (KHÔNG suy luận theo VAT)
+            -- Nợ Quỹ Cty: theo đúng fund_source đã chọn lúc tạo/trả phiếu, chỉ tính đơn đã nhận hàng
             COALESCE((
                 SELECT SUM(p.debt_amount) 
                 FROM purchases p 
-                WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled' AND p.fund_source = 'COMPANY'
+                WHERE p.supplier_id = c.id AND {PO_DEBT_WHERE} AND {fund_company_sql('p')}
             ), 0) + COALESCE((
                 SELECT SUM(o.remaining_payment) 
                 FROM oem_orders o 
-                WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED' AND o.fund_source = 'COMPANY'
+                WHERE o.partner_id = c.id AND {OEM_DEBT_WHERE} AND {fund_company_sql('o')}
             ), 0) as debt_company,
             
-            -- Nợ Quỹ Cá Nhân: theo đúng fund_source đã chọn
+            -- Nợ Quỹ Cá Nhân: theo đúng fund_source đã chọn, chỉ tính đơn đã nhận hàng
             COALESCE((
                 SELECT SUM(p.debt_amount) 
                 FROM purchases p 
-                WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled' AND (p.fund_source != 'COMPANY' OR p.fund_source IS NULL)
+                WHERE p.supplier_id = c.id AND {PO_DEBT_WHERE} AND {fund_personal_sql('p')}
             ), 0) + COALESCE((
                 SELECT SUM(o.remaining_payment) 
                 FROM oem_orders o 
-                WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED' AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
+                WHERE o.partner_id = c.id AND {OEM_DEBT_WHERE} AND {fund_personal_sql('o')}
             ), 0) as debt_personal
         FROM contacts c
         LEFT JOIN warehouses w ON w.supplier_id = c.id
@@ -1247,6 +1249,7 @@ def list_debt_suppliers():
 
 @router.get("/api/cashflow-debts/suppliers/{supplier_id}/orders")
 def list_supplier_debt_orders(supplier_id: int):
+    from services.supplier_debt_service import list_eligible_supplier_debt_orders
     conn = get_db()
     cur = conn.cursor()
     
@@ -1256,35 +1259,9 @@ def list_supplier_debt_orders(supplier_id: int):
         conn.close()
         return []
     
-    # 1. Đơn PO có nợ
-    cur.execute("""
-        SELECT 
-            p.id, p.code, p.created_at, p.total_amount, p.paid_amount, p.debt_amount, p.status, 
-            'PURCHASE' as order_type,
-            p.vat_rate, p.vat_amount, p.fund_source,
-            CASE WHEN (p.vat_rate > 0 OR p.vat_amount > 0) THEN 1 ELSE 0 END as has_vat
-        FROM purchases p
-        WHERE p.supplier_id = ? AND p.debt_amount > 0 AND p.status != 'cancelled'
-        ORDER BY p.id ASC
-    """, (supplier_id,))
-    po_orders = [dict(r) for r in cur.fetchall()]
-    
-    # 2. Đơn OEM có nợ
-    cur.execute("""
-        SELECT 
-            o.id, o.code, o.created_at, o.total_final_amount as total_amount, o.deposit_amount as paid_amount, 
-            o.remaining_payment as debt_amount, o.status, 
-            'OEM' as order_type,
-            o.vat_percent as vat_rate, 0 as vat_amount, o.fund_source,
-            CASE WHEN (o.vat_percent > 0 OR o.fund_source = 'COMPANY') THEN 1 ELSE 0 END as has_vat
-        FROM oem_orders o
-        WHERE o.partner_id = ? AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-        ORDER BY o.id ASC
-    """, (supplier_id,))
-    oem_orders = [dict(r) for r in cur.fetchall()]
+    all_orders = list_eligible_supplier_debt_orders(cur, supplier_id)
     conn.close()
     
-    all_orders = po_orders + oem_orders
     for o in all_orders:
         # Quỹ bắt buộc = đúng fund_source đã chọn lúc tạo đơn (KHÔNG suy luận theo VAT).
         # Vẫn gắn cờ cảnh báo (không chặn) khi có VAT mà fund_source lại là PERSONAL.
@@ -1294,197 +1271,68 @@ def list_supplier_debt_orders(supplier_id: int):
 
 @router.post("/api/cashflow-debts/pay-supplier")
 def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_permission("oem.manage", "partners.manage", "cashbook.manage"))):
-    if req.amount <= 0:
-        raise HTTPException(status_code=400, detail="Số tiền thanh toán phải lớn hơn 0")
+    from services.supplier_debt_service import execute_supplier_debt_payment
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT id, name, debt FROM contacts WHERE id = ? AND type = 'supplier'", (req.supplier_id,))
-    supp = cur.fetchone()
-    if not supp:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Không tìm thấy nhà cung cấp")
-    
-    is_company = (req.fund_source == "COMPANY")
-    if is_company:
-        cur.execute("""
-            SELECT id, code, debt_amount, paid_amount, 'PO' as order_type
-            FROM purchases 
-            WHERE supplier_id = ? AND debt_amount > 0 AND status != 'cancelled' AND fund_source = 'COMPANY'
-            ORDER BY id ASC
-        """, (req.supplier_id,))
-        pos = [dict(r) for r in cur.fetchall()]
-        
-        cur.execute("""
-            SELECT id, code, remaining_payment as debt_amount, deposit_amount as paid_amount, 'OEM' as order_type
-            FROM oem_orders
-            WHERE partner_id = ? AND remaining_payment > 0 AND status != 'CANCELLED' AND fund_source = 'COMPANY'
-            ORDER BY id ASC
-        """, (req.supplier_id,))
-        oems = [dict(r) for r in cur.fetchall()]
-        fund_label = "Quỹ Công Ty"
-    else:
-        cur.execute("""
-            SELECT id, code, debt_amount, paid_amount, 'PO' as order_type
-            FROM purchases 
-            WHERE supplier_id = ? AND debt_amount > 0 AND status != 'cancelled' AND (fund_source != 'COMPANY' OR fund_source IS NULL)
-            ORDER BY id ASC
-        """, (req.supplier_id,))
-        pos = [dict(r) for r in cur.fetchall()]
-        
-        cur.execute("""
-            SELECT id, code, remaining_payment as debt_amount, deposit_amount as paid_amount, 'OEM' as order_type
-            FROM oem_orders
-            WHERE partner_id = ? AND remaining_payment > 0 AND status != 'CANCELLED' AND (fund_source != 'COMPANY' OR fund_source IS NULL)
-            ORDER BY id ASC
-        """, (req.supplier_id,))
-        oems = [dict(r) for r in cur.fetchall()]
-        fund_label = "Quỹ Cá Nhân"
-        
-    target_orders = pos + oems
-    total_basket_debt = sum(o["debt_amount"] for o in target_orders)
-    
-    cur.execute("SELECT initial_debt_company, initial_debt_personal, debt FROM contacts WHERE id = ?", (req.supplier_id,))
-    c_row = cur.fetchone()
-    init_c = float(c_row["initial_debt_company"] or 0.0) if c_row else 0.0
-    init_p = float(c_row["initial_debt_personal"] or 0.0) if c_row else 0.0
-    init_fund_debt = init_c if is_company else init_p
-    total_allowed_debt = round(total_basket_debt + init_fund_debt, 2)
-    
-    if total_allowed_debt <= 0:
-        conn.close()
-        raise HTTPException(status_code=400, detail=f"Nhà cung cấp này hiện không có công nợ nào thuộc {fund_label}")
-        
-    if req.amount > total_allowed_debt + 1.0:
-        conn.close()
-        raise HTTPException(
-            status_code=400, 
-            detail=f"Số tiền thanh toán ({req.amount:,.0f} đ) vượt quá tổng nợ thuộc {fund_label} ({total_allowed_debt:,.0f} đ). Vui lòng nhập tối đa {total_allowed_debt:,.0f} đ."
+    try:
+        user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
+        result = execute_supplier_debt_payment(
+            cur,
+            supplier_id=req.supplier_id,
+            amount=req.amount,
+            fund_source=req.fund_source,
+            account_id=req.account_id,
+            payment_date=req.payment_date,
+            note=req.note,
+            user_name=user_name,
         )
-        
-    rem = req.amount
-    # Nới dung sai làm tròn 1 đồng: Nếu thanh toán khớp gần tuyệt đối, cấn trừ sạch toàn bộ nợ
-    if abs(total_allowed_debt - rem) <= 1.0:
-        rem = total_allowed_debt
-
-    allocated_po_codes = []
-    single_po_id = None
-    # Ghi lại breakdown từng đơn/nợ đầu kỳ bị cấn trừ trong phiếu gộp này, để xóa phiếu
-    # sau này hoàn đúng về từng đơn thay vì đổ hết vào initial_debt_* (bug T&D Diamond,
-    # xem brainstorming 2026-11-26).
-    allocations = []  # list of (order_type, order_id, amount) - order_type: PURCHASE|OEM|INITIAL_DEBT
-    for o in target_orders:
-        if rem <= 0:
-            break
-        alloc = min(rem, o["debt_amount"])
-        if (o["debt_amount"] - alloc) <= 1.0:
-            alloc = o["debt_amount"]
-        rem -= alloc
-        if alloc <= 0:
-            continue
-        if o["order_type"] == "PO":
-            allocated_po_codes.append(o["code"])
-            single_po_id = o["id"] if len(allocated_po_codes) == 1 else None
-            new_po_debt = max(0.0, o["debt_amount"] - alloc)
-            if new_po_debt <= 1.0:
-                new_po_debt = 0.0
-            cur.execute("UPDATE purchases SET debt_amount = ?, paid_amount = paid_amount + ? WHERE id = ?", (new_po_debt, alloc, o["id"]))
-            allocations.append(("PURCHASE", o["id"], alloc))
-        else:
-            new_remaining = max(0.0, o["debt_amount"] - alloc)
-            if new_remaining <= 1.0:
-                new_remaining = 0.0
-            new_deposit = o["paid_amount"] + alloc
-            payment_status = "PAID" if new_remaining <= 0 else "PARTIAL"
-            cur.execute("UPDATE oem_orders SET remaining_payment = ?, deposit_amount = ?, payment_status = ? WHERE id = ?", (new_remaining, new_deposit, payment_status, o["id"]))
-            allocations.append(("OEM", o["id"], alloc))
-            
-    # Nếu còn dư tiền thanh toán sau khi trừ đơn -> trừ tiếp vào nợ đầu kỳ
-    if rem > 0:
-        if is_company:
-            cur.execute("UPDATE contacts SET initial_debt_company = CASE WHEN (initial_debt_company - ?) <= 1.0 THEN 0.0 ELSE MAX(0.0, initial_debt_company - ?) END WHERE id = ?", (rem, rem, req.supplier_id))
-        else:
-            cur.execute("UPDATE contacts SET initial_debt_personal = CASE WHEN (initial_debt_personal - ?) <= 1.0 THEN 0.0 ELSE MAX(0.0, initial_debt_personal - ?) END WHERE id = ?", (rem, rem, req.supplier_id))
-        allocations.append(("INITIAL_DEBT", None, rem))
-
-    cur.execute("UPDATE contacts SET debt = CASE WHEN (debt - ?) <= 1.0 THEN 0.0 ELSE MAX(0.0, debt - ?) END WHERE id = ?", (req.amount, req.amount, req.supplier_id))
-    
-    cb_code = generate_cashbook_code(cur, "PC-NH")
-    po_desc = f" (cấn trừ {', '.join(allocated_po_codes)})" if allocated_po_codes else ""
-    note = req.note or f"Thanh toán nợ cho {supp['name']} ({fund_label}){po_desc}"
-    # Khi phiếu chỉ cấn trừ đúng 1 đơn (PO hoặc OEM), vẫn gắn ref_type/ref_id đúng đơn đó
-    # như cũ để tương thích ngược; khi gộp nhiều đơn hoặc có cả nợ đầu kỳ, ref_type vẫn là
-    # 'supplier_debt' nhưng breakdown đầy đủ đã lưu ở cashbook_allocations để xóa phiếu
-    # hoàn đúng từng phần.
-    single_oem_alloc = [a for a in allocations if a[0] == "OEM"]
-    if len(allocated_po_codes) == 1 and single_po_id and len(allocations) == 1:
-        ref_type = 'purchase'
-        ref_id = single_po_id
-    elif len(single_oem_alloc) == 1 and len(allocations) == 1:
-        ref_type = 'oem_order'
-        ref_id = single_oem_alloc[0][1]
-    else:
-        ref_type = 'supplier_debt'
-        ref_id = None
-    acc_id = req.account_id
-    if not acc_id:
-        cur.execute("SELECT id FROM payment_accounts WHERE owner_type = ? AND is_active = 1 ORDER BY is_default DESC, id ASC LIMIT 1", (req.fund_source,))
-        row_acc = cur.fetchone()
-        acc_id = row_acc[0] if row_acc else None
-
-    user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
-    if req.payment_date:
-        cb_created_at = req.payment_date if " " in req.payment_date else f"{req.payment_date} 12:00:00"
-        cur.execute("""
-            INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, fund_source, note, account_id, created_by, created_at)
-            VALUES (?, 'out', 'Chi trả nợ NCC', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (cb_code, req.amount, req.supplier_id, ref_type, ref_id, req.fund_source, note, acc_id, user_name, cb_created_at))
-    else:
-        cur.execute("""
-            INSERT INTO cashbook (code, type, category, amount, contact_id, ref_type, ref_id, fund_source, note, account_id, created_by)
-            VALUES (?, 'out', 'Chi trả nợ NCC', ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (cb_code, req.amount, req.supplier_id, ref_type, ref_id, req.fund_source, note, acc_id, user_name))
-
-    new_cashbook_id = cur.lastrowid
-    for alloc_type, alloc_order_id, alloc_amount in allocations:
-        if alloc_amount <= 0:
-            continue
-        cur.execute(
-            "INSERT INTO cashbook_allocations (cashbook_id, order_type, order_id, amount) VALUES (?, ?, ?, ?)",
-            (new_cashbook_id, alloc_type, alloc_order_id, alloc_amount),
-        )
-    
-    conn.commit()
-    conn.close()
-    return {
-        "success": True,
-        "status": "ok",
-        "paid_amount": req.amount,
-        "message": f"Đã thanh toán {req.amount:,.0f} đ cho {supp['name']} bằng {fund_label} (đã cấn trừ {len(target_orders)} đơn)"
-    }
+        conn.commit()
+        return result
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        conn.close()
 
 @router.post("/api/cashflow-debts/pay-order")
 def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any_permission("oem.manage", "partners.manage", "cashbook.manage"))):
+    from services.supplier_debt_service import is_po_cancelled, is_po_received, is_oem_cancelled, is_oem_received, sync_supplier_debt
     if req.amount <= 0:
         raise HTTPException(status_code=400, detail="Số tiền thanh toán phải lớn hơn 0")
     conn = get_db()
     cur = conn.cursor()
     
     if req.order_type.upper() in ("PO", "PURCHASE"):
-        cur.execute("SELECT id, code, supplier_id, debt_amount, paid_amount, vat_rate, vat_amount FROM purchases WHERE id = ?", (req.order_id,))
+        cur.execute("SELECT id, code, supplier_id, debt_amount, paid_amount, vat_rate, vat_amount, status FROM purchases WHERE id = ?", (req.order_id,))
         order = cur.fetchone()
         if not order:
             conn.close()
             raise HTTPException(status_code=404, detail="Không tìm thấy đơn mua hàng")
+        if is_po_cancelled(order["status"]):
+            conn.close()
+            raise HTTPException(status_code=400, detail="Phiếu nhập này đã bị hủy, không thể thanh toán!")
+        if not is_po_received(order["status"]):
+            conn.close()
+            raise HTTPException(status_code=400, detail="Phiếu nhập chưa nhận hàng (hoặc đang là nháp), chưa phát sinh công nợ phải trả!")
         supplier_id = order["supplier_id"]
         order_code = order["code"]
         order_debt = order["debt_amount"]
         has_vat = (order["vat_rate"] or 0) > 0 or (order["vat_amount"] or 0) > 0
     elif req.order_type.upper() == "OEM":
-        cur.execute("SELECT id, code, partner_id as supplier_id, remaining_payment as debt_amount, deposit_amount as paid_amount, vat_percent, fund_source FROM oem_orders WHERE id = ?", (req.order_id,))
+        cur.execute("SELECT id, code, partner_id as supplier_id, remaining_payment as debt_amount, deposit_amount as paid_amount, vat_percent, fund_source, status FROM oem_orders WHERE id = ?", (req.order_id,))
         order = cur.fetchone()
         if not order:
             conn.close()
             raise HTTPException(status_code=404, detail="Không tìm thấy đơn gia công")
+        if is_oem_cancelled(order["status"]):
+            conn.close()
+            raise HTTPException(status_code=400, detail="Đơn gia công này đã bị hủy, không thể thanh toán!")
+        if not is_oem_received(order["status"]):
+            conn.close()
+            raise HTTPException(status_code=400, detail="Đơn gia công chưa nhận hàng (hoặc đang là nháp), chưa phát sinh công nợ phải trả!")
         supplier_id = order["supplier_id"]
         order_code = order["code"]
         order_debt = order["debt_amount"]
@@ -1528,7 +1376,8 @@ def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any
         payment_status = "PAID" if new_debt <= 0 else "PARTIAL"
         cur.execute("UPDATE oem_orders SET remaining_payment = ?, deposit_amount = ?, payment_status = ? WHERE id = ?", (new_debt, new_paid, payment_status, req.order_id))
         
-    cur.execute("UPDATE contacts SET debt = CASE WHEN (debt - ?) <= 1.0 THEN 0.0 ELSE MAX(0.0, debt - ?) END WHERE id = ?", (alloc, alloc, supplier_id))
+    if supplier_id:
+        sync_supplier_debt(cur, supplier_id)
     
     cur.execute("SELECT name FROM contacts WHERE id = ?", (supplier_id,))
     supp_row = cur.fetchone()

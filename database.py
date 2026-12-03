@@ -2722,14 +2722,17 @@ def init_db():
     except Exception:
         pass
 
-    # Tự động đồng bộ contacts.debt với purchases và orders tránh lệch công nợ NCC
+    # Dọn nợ tồn trên các đơn đã hủy (dữ liệu cũ trước bản vá) và đồng bộ lại contacts.debt theo đơn đã nhận
     try:
+        cur.execute("UPDATE purchases SET debt_amount = 0 WHERE LOWER(COALESCE(status, '')) = 'cancelled' AND COALESCE(debt_amount, 0) != 0")
+        cur.execute("UPDATE oem_orders SET remaining_payment = 0 WHERE UPPER(COALESCE(status, '')) = 'CANCELLED' AND COALESCE(remaining_payment, 0) != 0")
         cur.execute("""
             UPDATE contacts 
-            SET debt = (
+            SET debt = ROUND(
                 COALESCE(initial_debt_company, 0) + COALESCE(initial_debt_personal, 0) +
-                COALESCE((SELECT SUM(debt_amount) FROM purchases WHERE supplier_id = contacts.id AND debt_amount > 0 AND status != 'cancelled'), 0) +
-                COALESCE((SELECT SUM(remaining_payment) FROM oem_orders WHERE partner_id = contacts.id AND remaining_payment > 0 AND status != 'CANCELLED'), 0)
+                COALESCE((SELECT SUM(debt_amount) FROM purchases WHERE supplier_id = contacts.id AND LOWER(COALESCE(status, '')) = 'received' AND COALESCE(debt_amount, 0) > 0), 0) +
+                COALESCE((SELECT SUM(remaining_payment) FROM oem_orders WHERE partner_id = contacts.id AND UPPER(COALESCE(status, '')) IN ('RECEIVED', 'COMPLETED') AND COALESCE(remaining_payment, 0) > 0), 0),
+                2
             )
             WHERE type = 'supplier'
         """)

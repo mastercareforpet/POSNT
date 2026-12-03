@@ -259,23 +259,24 @@ def list_contacts(
         return rows
 
     if type == "supplier":
-        # Đường dẫn siêu tốc cho Nhà Cung Cấp: bỏ quét bảng pets (>6.100 dòng) và gộp 4 subquery công nợ thành 2 CTE GROUP BY
-        supp_query = """
+        from services.supplier_debt_service import PO_DEBT_WHERE, OEM_DEBT_WHERE, fund_company_sql, fund_personal_sql
+        # Đường dẫn siêu tốc cho Nhà Cung Cấp: dùng chung chuẩn đơn đã nhận hàng & chia quỹ theo fund_source
+        supp_query = f"""
             WITH po_debt AS (
-                SELECT supplier_id,
-                       SUM(CASE WHEN vat_rate > 0 OR vat_amount > 0 THEN debt_amount ELSE 0 END) AS po_comp,
-                       SUM(CASE WHEN (vat_rate = 0 OR vat_rate IS NULL) AND (vat_amount = 0 OR vat_amount IS NULL) THEN debt_amount ELSE 0 END) AS po_pers
-                FROM purchases
-                WHERE debt_amount > 0 AND status != 'cancelled'
-                GROUP BY supplier_id
+                SELECT p.supplier_id,
+                       SUM(CASE WHEN {fund_company_sql('p')} THEN p.debt_amount ELSE 0 END) AS po_comp,
+                       SUM(CASE WHEN {fund_personal_sql('p')} THEN p.debt_amount ELSE 0 END) AS po_pers
+                FROM purchases p
+                WHERE {PO_DEBT_WHERE}
+                GROUP BY p.supplier_id
             ),
             oem_debt AS (
-                SELECT partner_id,
-                       SUM(CASE WHEN vat_percent > 0 OR fund_source = 'COMPANY' THEN remaining_payment ELSE 0 END) AS oem_comp,
-                       SUM(CASE WHEN (vat_percent = 0 OR vat_percent IS NULL) AND (fund_source != 'COMPANY' OR fund_source IS NULL) THEN remaining_payment ELSE 0 END) AS oem_pers
-                FROM oem_orders
-                WHERE remaining_payment > 0 AND status != 'CANCELLED'
-                GROUP BY partner_id
+                SELECT o.partner_id,
+                       SUM(CASE WHEN {fund_company_sql('o')} THEN o.remaining_payment ELSE 0 END) AS oem_comp,
+                       SUM(CASE WHEN {fund_personal_sql('o')} THEN o.remaining_payment ELSE 0 END) AS oem_pers
+                FROM oem_orders o
+                WHERE {OEM_DEBT_WHERE}
+                GROUP BY o.partner_id
             )
             SELECT c.*, st.name AS creator_name, 0 AS pets_count,
                    (COALESCE(c.initial_debt_company, 0) + COALESCE(pd.po_comp, 0) + COALESCE(od.oem_comp, 0)) AS calc_debt_company,
@@ -307,37 +308,38 @@ def list_contacts(
         conn.close()
         return rows
 
-    query = """
+    from services.supplier_debt_service import PO_DEBT_WHERE, OEM_DEBT_WHERE, fund_company_sql, fund_personal_sql
+    query = f"""
         SELECT c.*, cs.name as segment_name, cs.discount_percent as segment_discount, cs.price_list_id,
                pl.name as price_list_name,
                st.name as creator_name,
                COALESCE(pc.pets_count, 0) as pets_count,
-               -- Chỉ tính nợ công ty thực tế khi là supplier (tránh 4 correlated subqueries trên 13.000+ khách lẻ)
+               -- Chỉ tính nợ công ty thực tế khi là supplier (đơn đã nhận hàng + theo fund_source)
                CASE WHEN c.type = 'supplier' THEN (
                    COALESCE(c.initial_debt_company, 0) +
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
-                       WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND (p.vat_rate > 0 OR p.vat_amount > 0)
+                       WHERE p.supplier_id = c.id AND {PO_DEBT_WHERE}
+                         AND {fund_company_sql('p')}
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
-                       WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND (o.vat_percent > 0 OR o.fund_source = 'COMPANY')
+                       WHERE o.partner_id = c.id AND {OEM_DEBT_WHERE}
+                         AND {fund_company_sql('o')}
                    ), 0)
                ) ELSE 0 END as calc_debt_company,
-               -- Chỉ tính nợ cá nhân thực tế khi là supplier
+               -- Chỉ tính nợ cá nhân thực tế khi là supplier (đơn đã nhận hàng + theo fund_source)
                CASE WHEN c.type = 'supplier' THEN (
                    COALESCE(c.initial_debt_personal, 0) +
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
-                       WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND (p.vat_rate = 0 OR p.vat_rate IS NULL) AND (p.vat_amount = 0 OR p.vat_amount IS NULL)
+                       WHERE p.supplier_id = c.id AND {PO_DEBT_WHERE}
+                         AND {fund_personal_sql('p')}
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
-                       WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND (o.vat_percent = 0 OR o.vat_percent IS NULL) AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
+                       WHERE o.partner_id = c.id AND {OEM_DEBT_WHERE}
+                         AND {fund_personal_sql('o')}
                    ), 0)
                ) ELSE 0 END as calc_debt_personal
         FROM contacts c
@@ -374,9 +376,10 @@ def list_contacts(
 
 @router.get("/export-excel")
 def export_contacts_excel(type: str = "customer"):
+    from services.supplier_debt_service import PO_DEBT_WHERE, OEM_DEBT_WHERE, fund_company_sql, fund_personal_sql
     conn = get_db()
     cur = conn.cursor()
-    query = """
+    query = f"""
         SELECT c.*, cs.name as segment_name,
                (SELECT COUNT(*) FROM pets p WHERE p.customer_id = c.id) as pets_count,
                -- Nợ Cty
@@ -384,13 +387,13 @@ def export_contacts_excel(type: str = "customer"):
                    COALESCE(c.initial_debt_company, 0) +
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
-                       WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND (p.vat_rate > 0 OR p.vat_amount > 0)
+                       WHERE p.supplier_id = c.id AND {PO_DEBT_WHERE}
+                         AND {fund_company_sql('p')}
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
-                       WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND (o.vat_percent > 0 OR o.fund_source = 'COMPANY')
+                       WHERE o.partner_id = c.id AND {OEM_DEBT_WHERE}
+                         AND {fund_company_sql('o')}
                    ), 0)
                ) as calc_debt_company,
                -- Nợ Cá nhân
@@ -398,13 +401,13 @@ def export_contacts_excel(type: str = "customer"):
                    COALESCE(c.initial_debt_personal, 0) +
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
-                       WHERE p.supplier_id = c.id AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND (p.vat_rate = 0 OR p.vat_rate IS NULL) AND (p.vat_amount = 0 OR p.vat_amount IS NULL)
+                       WHERE p.supplier_id = c.id AND {PO_DEBT_WHERE}
+                         AND {fund_personal_sql('p')}
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
-                       WHERE o.partner_id = c.id AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND (o.vat_percent = 0 OR o.vat_percent IS NULL) AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
+                       WHERE o.partner_id = c.id AND {OEM_DEBT_WHERE}
+                         AND {fund_personal_sql('o')}
                    ), 0)
                ) as calc_debt_personal
         FROM contacts c
@@ -819,34 +822,34 @@ def get_contact(contact_id: int):
     data = dict(row)
     
     if data.get("type") == "supplier":
-        # Phân Quỹ Cty/Cá Nhân theo đúng fund_source đã chọn lúc tạo/trả phiếu
-        # (KHÔNG suy luận theo VAT — xem pos-purchase-order-workflow §4a2 / brainstorming 2026-11-21)
-        cur.execute("""
+        from services.supplier_debt_service import PO_DEBT_WHERE, OEM_DEBT_WHERE, fund_company_sql, fund_personal_sql
+        # Phân Quỹ Cty/Cá Nhân theo đúng fund_source đã chọn lúc tạo/trả phiếu, chỉ tính đơn đã nhận hàng
+        cur.execute(f"""
             SELECT 
                (
                    COALESCE(?, 0) +
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
-                       WHERE p.supplier_id = ? AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND p.fund_source = 'COMPANY'
+                       WHERE p.supplier_id = ? AND {PO_DEBT_WHERE}
+                         AND {fund_company_sql('p')}
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
-                       WHERE o.partner_id = ? AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND o.fund_source = 'COMPANY'
+                       WHERE o.partner_id = ? AND {OEM_DEBT_WHERE}
+                         AND {fund_company_sql('o')}
                    ), 0)
                ) as calc_debt_company,
                (
                    COALESCE(?, 0) +
                    COALESCE((
                        SELECT SUM(p.debt_amount) FROM purchases p 
-                       WHERE p.supplier_id = ? AND p.debt_amount > 0 AND p.status != 'cancelled'
-                         AND (p.fund_source != 'COMPANY' OR p.fund_source IS NULL)
+                       WHERE p.supplier_id = ? AND {PO_DEBT_WHERE}
+                         AND {fund_personal_sql('p')}
                    ), 0) +
                    COALESCE((
                        SELECT SUM(o.remaining_payment) FROM oem_orders o 
-                       WHERE o.partner_id = ? AND o.remaining_payment > 0 AND o.status != 'CANCELLED'
-                         AND (o.fund_source != 'COMPANY' OR o.fund_source IS NULL)
+                       WHERE o.partner_id = ? AND {OEM_DEBT_WHERE}
+                         AND {fund_personal_sql('o')}
                    ), 0)
                ) as calc_debt_personal
         """, (data.get("initial_debt_company") or 0, contact_id, contact_id, data.get("initial_debt_personal") or 0, contact_id, contact_id))
@@ -1121,37 +1124,29 @@ def pay_contact_debt(contact_id: int, req: ContactPayDebt, user=Depends(require_
             pay_method = "transfer"
 
     if c["type"] == "supplier":
-        # Cấn trừ giảm nợ trên các đơn nhập hàng chưa thanh toán
-        if fund_src == "PERSONAL":
-            cur.execute("""
-                SELECT id, debt_amount FROM purchases 
-                WHERE supplier_id = ? AND debt_amount > 0 AND status != 'cancelled'
-                  AND (vat_rate = 0 OR vat_rate IS NULL) AND (vat_amount = 0 OR vat_amount IS NULL)
-                ORDER BY id ASC
-            """, (contact_id,))
-        else:
-            cur.execute("""
-                SELECT id, debt_amount FROM purchases 
-                WHERE supplier_id = ? AND debt_amount > 0 AND status != 'cancelled'
-                  AND (vat_rate > 0 OR vat_amount > 0)
-                ORDER BY id ASC
-            """, (contact_id,))
-        po_rows = [dict(r) for r in cur.fetchall()]
-        rem_po = req.amount
-        for po in po_rows:
-            if rem_po <= 0:
-                break
-            alloc = min(rem_po, float(po["debt_amount"]))
-            cur.execute("UPDATE purchases SET debt_amount = debt_amount - ?, paid_amount = paid_amount + ? WHERE id = ?", 
-                        (alloc, alloc, po["id"]))
-            rem_po -= alloc
-
-        if fund_src == "PERSONAL":
-            p_debt = max(0.0, p_debt - req.amount)
-        else:
-            c_debt = max(0.0, c_debt - req.amount)
-        cur.execute("UPDATE contacts SET debt = ?, initial_debt_company = ?, initial_debt_personal = ? WHERE id = ?", 
-                    (new_debt, c_debt, p_debt, contact_id))
+        from services.supplier_debt_service import execute_supplier_debt_payment
+        user_name = (user.get("name") if isinstance(user, dict) else None) or "Quản trị viên"
+        try:
+            pay_res = execute_supplier_debt_payment(
+                cur,
+                supplier_id=contact_id,
+                amount=req.amount,
+                fund_source=fund_src,
+                account_id=acc_id,
+                payment_date=req.payment_date,
+                note=req.note,
+                user_name=user_name,
+            )
+            conn.commit()
+            return {"status": "ok", "new_debt": pay_res["new_debt"], "cashbook_code": pay_res["cashbook_code"]}
+        except HTTPException:
+            conn.rollback()
+            raise
+        except Exception as e:
+            conn.rollback()
+            raise HTTPException(status_code=500, detail=str(e))
+        finally:
+            conn.close()
     else:
         rem_pay = req.amount
         # 1. Cấn trừ đơn chỉ định trước nếu có

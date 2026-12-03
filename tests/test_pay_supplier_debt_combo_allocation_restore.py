@@ -42,7 +42,7 @@ def test_pay_supplier_debt_combo_delete_restores_each_allocation():
                 total_final_amount, deposit_amount, remaining_payment, payment_status,
                 fund_source, vat_percent
             ) VALUES (
-                'OEM-TEST-COMBO-01', ?, 1, 1, 'DEPOSITED',
+                'OEM-TEST-COMBO-01', ?, 1, 1, 'RECEIVED',
                 100000, 0, 100000, 'PARTIAL',
                 'COMPANY', 0
             )

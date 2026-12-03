@@ -529,8 +529,35 @@
                 titleEl.textContent = orderId ? 'Thu Nợ Hóa Đơn' : 'Thanh Toán Công Nợ';
             }
             document.getElementById('pay-debt-contact-name').textContent = `${c.name} (${c.type === 'customer' ? 'Khách hàng' : 'Nhà cung cấp'})`;
-            document.getElementById('pay-debt-current').textContent = formatMoney(c.debt);
-            document.getElementById('pay-debt-amount').value = c.debt;
+            const isSupp = c.type === 'supplier';
+            const debtCompany = Number(c.debt_company ?? c.initial_debt_company ?? 0);
+            const debtPersonal = Number(c.debt_personal ?? c.initial_debt_personal ?? 0);
+            const totalSuppDebt = isSupp ? (c.total_debt !== undefined ? Number(c.total_debt) : (c.debt !== undefined ? Number(c.debt) : (debtCompany + debtPersonal))) : Number(c.debt || 0);
+            document.getElementById('pay-debt-current').textContent = isSupp
+                ? `${formatMoney(totalSuppDebt)} (Cty: ${formatMoney(debtCompany)} | Cá nhân: ${formatMoney(debtPersonal)})`
+                : formatMoney(c.debt);
+
+            const defaultFund = isSupp
+                ? ((debtPersonal > 0 && debtCompany <= 0) ? 'PERSONAL' : 'COMPANY')
+                : 'COMPANY';
+            const fundRadios = document.querySelectorAll('input[name="pay-debt-fund"]');
+            fundRadios.forEach(r => {
+                r.checked = (r.value === defaultFund);
+                r.onchange = () => {
+                    if (!isSupp) return;
+                    const chosen = r.value === 'PERSONAL' ? debtPersonal : debtCompany;
+                    document.getElementById('pay-debt-amount').value = chosen > 0 ? chosen : 0;
+                    const sel = document.getElementById('pay-debt-account');
+                    if (sel && Array.isArray(window._payDebtActiveAccounts)) {
+                        const match = window._payDebtActiveAccounts.find(a => (a.owner_type || 'COMPANY') === r.value && a.is_default)
+                            || window._payDebtActiveAccounts.find(a => (a.owner_type || 'COMPANY') === r.value);
+                        if (match) sel.value = String(match.id);
+                    }
+                };
+            });
+
+            const initialAmt = isSupp ? (defaultFund === 'PERSONAL' ? debtPersonal : debtCompany) : c.debt;
+            document.getElementById('pay-debt-amount').value = initialAmt > 0 ? initialAmt : (totalSuppDebt || 0);
             document.getElementById('pay-debt-note').value = '';
             const dateEl = document.getElementById('pay-debt-date');
             if (dateEl) {
@@ -539,7 +566,7 @@
 
             const fundWrap = document.getElementById('pay-debt-fund-wrap');
             if (fundWrap) {
-                fundWrap.style.display = c.type === 'supplier' ? 'block' : 'none';
+                fundWrap.style.display = isSupp ? 'block' : 'none';
             }
 
             // Nạp danh sách tài khoản thanh toán
@@ -549,9 +576,14 @@
                     const res = await fetch('/api/payment-accounts');
                     if (res.ok) {
                         const accounts = await res.json();
-                        accSelect.innerHTML = accounts
-                            .filter(a => a.is_active)
-                            .map(a => `<option value="${a.id}" ${a.is_default ? 'selected' : ''}>${a.name} (${a.code})${a.account_type === 'bank' ? ' - NH' : ' - Tiền mặt'}</option>`)
+                        const activeAccs = (accounts || []).filter(a => a.is_active);
+                        window._payDebtActiveAccounts = activeAccs;
+                        const preferred = isSupp
+                            ? (activeAccs.find(a => (a.owner_type || 'COMPANY') === defaultFund && a.is_default) || activeAccs.find(a => (a.owner_type || 'COMPANY') === defaultFund))
+                            : activeAccs.find(a => a.is_default);
+                        const selId = preferred ? preferred.id : (activeAccs[0]?.id ?? null);
+                        accSelect.innerHTML = activeAccs
+                            .map(a => `<option value="${a.id}" ${a.id === selId ? 'selected' : ''}>${a.name} (${a.code})${a.account_type === 'bank' ? ' - NH' : ' - Tiền mặt'}</option>`)
                             .join('');
                     }
                 } catch (e) {
@@ -597,6 +629,7 @@
                 }
                 closePayDebtModal();
                 await loadContacts();
+                if (typeof loadCashflowDebtsData === 'function') loadCashflowDebtsData();
                 if (typeof loadCashbook === 'function') loadCashbook();
                 if (typeof applyOrdersFilters === 'function') applyOrdersFilters();
                 if (typeof window.applyOrdersFilters === 'function' && window.applyOrdersFilters !== applyOrdersFilters) window.applyOrdersFilters();

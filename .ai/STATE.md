@@ -1,12 +1,25 @@
 # PROJECT STATE — POS Petcare & Retail (Cloud D1 + Vercel + Local dual-server)
 
-**Checkpoint:** 2026-12-02 — Sua loc nhan vien dang lam viec tren Bang Luong/Cham Cong, thuong sinh nhat > 0 cong, va tach tab rieng Thuong, Phat & Phu Cap
-**Checkpoint truoc:** 2026-11-20 — Soft-cancel phieu nhap (purchases) & don OEM, them tab/loc Lich Su Da Huy, dong bo Nguon tien <-> Tai khoan khi tra no phieu nhap
+**Checkpoint:** 2026-12-03 — Chuan hoa logic tru no FIFO NCC: chi tru don da nhan hang (loai huy/nhap/chua nhan), xep chung PO+OEM theo ngay tao, sua huy phieu nhap khong an no dau ky, dong bo Danh ba NCC & Dong Tien
+**Checkpoint truoc:** 2026-12-02 — Sua loc nhan vien dang lam viec tren Bang Luong/Cham Cong, thuong sinh nhat > 0 cong, va tach tab rieng Thuong, Phat & Phu Cap
 **Lich su checkpoint:** .ai/checkpoints/PROJECT_STATE.json, .ai/checkpoints/CHECKPOINT_2026_10_25.md
 **Server:** Local http://127.0.0.1:8998 (MCare, data/pos.db) + :8997 (PetNT, data/pos_instance2.db)
 **Cloud:** https://mcare.mastercareforpet.com & https://petnt.mastercareforpet.com (Cloudflare Workers + Durable Object SQLite) | Vercel cu: mcarepet.vercel.app, petnt.vercel.app
 **Remote:** https://github.com/mastercareforpet/pos-pet-oem.git (nhanh hien tai: merge-main-into-cloudflare)
 **Version:** v3.6.121+ (version_helper.py + git)
+
+---
+
+## Phien 2026-12-03 — Chuan hoa FIFO cong no NCC & dong bo huy don / Danh ba NCC
+
+- **Van de (anh bao tren Cloudflare — NCC `kk`):** Khi bam thanh toan no NCC, FIFO bi tru nham vao 2 don da huy. Nguyen nhan: (1) ban va `85d1265` (27/11) chua duoc deploy len Cloudflare; (2) tren code hien tai, `delete_purchase` (`routers/purchases.py`) khong reset `debt_amount = 0` khi huy phieu nhap va lai tru nham vao `initial_debt_*`; loc `status` phan biet hoa/thuong va khong loai `draft`/`pending`/`DEPOSITED`; `POST /api/contacts/{id}/pay-debt` (`routers/partners.py`) di luong cu loc theo VAT + bo qua OEM + tru 2 lan `initial_debt_*`; FIFO xep `pos + oems` thay vi theo ngay tao.
+- **Fix (chuan hoa dung chung `services/supplier_debt_service.py`):**
+  - Chi tinh no thuc te & cho phep FIFO tru vao don **da nhan hang** (`purchases`: `received`, `oem_orders`: `RECEIVED`/`COMPLETED`), loai bo hoan toan `cancelled`/`CANCELLED`, `draft`/`DRAFT`, `pending`/`DEPOSITED`.
+  - Gop chung PO + OEM sap theo `COALESCE(created_at, '') ASC, id ASC` khi tra no gop FIFO.
+  - Dong bo `POST /api/contacts/{id}/pay-debt` (Danh ba NCC), `POST /api/cashflow-debts/pay-supplier`, `GET /api/contacts?type=supplier`, `GET /api/contacts/export-excel`, `GET /api/contacts/{id}`, `GET /api/cashflow-debts/suppliers`, `GET /api/cashflow-debts/summary` dung chung `fund_source` & `PO_DEBT_WHERE`/`OEM_DEBT_WHERE`; cap nhat `static/js/modules/contacts.js` (`openPayDebtModal`) hien tach quy Cty/Ca nhan va tu chon quy/tai khoan phu hop.
+  - `delete_purchase` set `debt_amount = 0` khi huy, khong tru nham vao `initial_debt_*`; `pay_purchase_debt` khong tru vao `initial_debt_*`; `pay_single_order_debt` chan don huy/nhap/chua nhan; `delete_cashbook_voucher` khong hoan no len don da huy; `database.py:init_db()` don `debt_amount=0`/`remaining_payment=0` tren don huy cu va dong bo `contacts.debt`.
+- **Kiem thu:** `tests/test_supplier_fifo_excludes_cancelled_and_unreceived.py` + 7 bo test cong no/cashbook/OEM/huy don/security: 13/13 pass; `node --check static/js/modules/contacts.js` OK.
+- **Can lam tiep:** Push `merge-main-into-cloudflare` va deploy len Cloudflare (`cd cloudflare && python build.py && npx wrangler deploy`) cho `pos-mcare` & `pos-petnt`.
 
 ---
 

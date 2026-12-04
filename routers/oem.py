@@ -458,6 +458,10 @@ def create_oem_order(req: OEMOrderCreate, user=Depends(require_permission("oem.m
                 f"Cọc 50% đơn gia công OEM {code}", req.fund_source, acc_id
             ))
             
+        if status != "DRAFT" and req.partner_id:
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, req.partner_id)
+
         conn.commit()
         return {"success": True, "id": order_id, "code": code, "total_final": total_final, "deposit": deposit_val}
     except Exception as e:
@@ -562,6 +566,12 @@ def update_oem_order(order_id: int, req: OEMOrderUpdate, user=Depends(require_pe
                     unit_price, final_unit_cost, full_cost_per_unit, vat_rate, vat_amount
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (order_id, it.product_id, ord_qty, rec_qty, it.unit_price, net_cost, net_cost, item_vat_rate, item_vat_amt))
+
+        from services.supplier_debt_service import sync_supplier_debt
+        if o["partner_id"] and o["partner_id"] != req.partner_id:
+            sync_supplier_debt(cur, o["partner_id"])
+        if req.partner_id:
+            sync_supplier_debt(cur, req.partner_id)
 
         conn.commit()
         return {"success": True, "id": order_id, "total_final": total_final}
@@ -680,6 +690,9 @@ def delete_oem_order(order_id: int, req: Optional[OEMOrderCancelRequest] = None,
             UPDATE oem_orders SET status = 'CANCELLED', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?
             WHERE id = ?
             ''', (now_vn, user_name, ((req.reason if req else None) or '').strip() or None, order_id))
+            if order.get("partner_id"):
+                from services.supplier_debt_service import sync_supplier_debt
+                sync_supplier_debt(cur, order["partner_id"])
         conn.commit()
         return {"success": True, "message": f"Đã hủy đơn gia công OEM {order['code']} và hoàn tác tồn kho, sổ quỹ thành công"}
     except HTTPException:
@@ -710,6 +723,9 @@ def confirm_oem_order(order_id: int, user=Depends(require_permission("oem.manage
             SET status = 'DEPOSITED', updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         """, (order_id,))
+        if order.get("partner_id"):
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, order["partner_id"])
         conn.commit()
         return {"success": True, "id": order_id, "code": order["code"], "status": "DEPOSITED"}
     except HTTPException:
@@ -759,6 +775,10 @@ def deposit_oem_order(order_id: int, req: OEMOrderDeposit, user=Depends(require_
             fund_source, acc_id
         ))
         
+        if order.get("partner_id"):
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, order["partner_id"])
+
         conn.commit()
         return {"success": True, "deposit_amount": new_deposit, "remaining_payment": remaining}
     except Exception as e:
@@ -1022,9 +1042,6 @@ def receive_oem_order(order_id: int, req: OEMOrderReceive, user=Depends(require_
             payment_status = "PARTIAL" if order["deposit_amount"] > 0 else "UNPAID"
             final_remaining = remaining
             new_deposit = order["deposit_amount"]
-            # Ghi nhận nợ NCC nếu nhận hàng chưa trả đủ
-            if final_remaining > 0 and order["partner_id"]:
-                cur.execute("UPDATE contacts SET debt = debt + ? WHERE id = ?", (final_remaining, order["partner_id"]))
             
         # Cập nhật đơn OEM sang trạng thái RECEIVED
         cur.execute("""
@@ -1033,6 +1050,10 @@ def receive_oem_order(order_id: int, req: OEMOrderReceive, user=Depends(require_
                 deposit_amount = ?, remaining_payment = ?, payment_status = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         """, (total_raw, total_vat, total_final, new_deposit, final_remaining, payment_status, order_id))
+
+        if order.get("partner_id"):
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, order["partner_id"])
         
         conn.commit()
         return {
@@ -1265,7 +1286,7 @@ def list_supplier_debt_orders(supplier_id: int):
     for o in all_orders:
         # Quỹ bắt buộc = đúng fund_source đã chọn lúc tạo đơn (KHÔNG suy luận theo VAT).
         # Vẫn gắn cờ cảnh báo (không chặn) khi có VAT mà fund_source lại là PERSONAL.
-        o["fund_source_required"] = o.get("fund_source") or "PERSONAL"
+        o["fund_source_required"] = "COMPANY" if str(o.get("fund_source") or "").strip().upper() == "COMPANY" else "PERSONAL"
         o["vat_fund_mismatch_warning"] = bool(o["has_vat"] and o["fund_source_required"] != "COMPANY")
     return all_orders
 
@@ -1299,7 +1320,7 @@ def pay_supplier_debt(req: SupplierDebtPaymentRequest, user=Depends(require_any_
 
 @router.post("/api/cashflow-debts/pay-order")
 def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any_permission("oem.manage", "partners.manage", "cashbook.manage"))):
-    from services.supplier_debt_service import is_po_cancelled, is_po_received, is_oem_cancelled, is_oem_received, sync_supplier_debt
+    from services.supplier_debt_service import is_po_cancelled, is_po_draft, is_oem_cancelled, is_oem_draft, sync_supplier_debt
     if req.amount <= 0:
         raise HTTPException(status_code=400, detail="Số tiền thanh toán phải lớn hơn 0")
     conn = get_db()
@@ -1314,9 +1335,9 @@ def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any
         if is_po_cancelled(order["status"]):
             conn.close()
             raise HTTPException(status_code=400, detail="Phiếu nhập này đã bị hủy, không thể thanh toán!")
-        if not is_po_received(order["status"]):
+        if is_po_draft(order["status"]):
             conn.close()
-            raise HTTPException(status_code=400, detail="Phiếu nhập chưa nhận hàng (hoặc đang là nháp), chưa phát sinh công nợ phải trả!")
+            raise HTTPException(status_code=400, detail="Phiếu nhập đang là bản nháp, không thể thanh toán!")
         supplier_id = order["supplier_id"]
         order_code = order["code"]
         order_debt = order["debt_amount"]
@@ -1330,13 +1351,13 @@ def pay_single_order_debt(req: OrderDebtPaymentRequest, user=Depends(require_any
         if is_oem_cancelled(order["status"]):
             conn.close()
             raise HTTPException(status_code=400, detail="Đơn gia công này đã bị hủy, không thể thanh toán!")
-        if not is_oem_received(order["status"]):
+        if is_oem_draft(order["status"]):
             conn.close()
-            raise HTTPException(status_code=400, detail="Đơn gia công chưa nhận hàng (hoặc đang là nháp), chưa phát sinh công nợ phải trả!")
+            raise HTTPException(status_code=400, detail="Đơn gia công đang là bản nháp, không thể thanh toán!")
         supplier_id = order["supplier_id"]
         order_code = order["code"]
         order_debt = order["debt_amount"]
-        has_vat = (order["vat_percent"] or 0) > 0 or order["fund_source"] == "COMPANY"
+        has_vat = (order["vat_percent"] or 0) > 0
     else:
         conn.close()
         raise HTTPException(status_code=400, detail="Loại đơn không hợp lệ")

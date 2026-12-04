@@ -531,6 +531,10 @@ def create_purchase(req: PurchaseCreate, user=Depends(require_permission("purcha
             VALUES (?, 'out', 'Chi tiền nhập hàng', ?, ?, 'purchase', ?, ?, ?, ?, ?)
             ''', (cb_code, req.paid_amount, req.supplier_id, purchase_id, fund_source, f"Chi thanh toán phiếu nhập {code}", acc_id, user_name))
 
+        if status != 'draft' and req.supplier_id:
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, req.supplier_id)
+
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -608,6 +612,12 @@ def update_purchase(code: str, req: PurchaseCreate, user=Depends(require_permiss
                 item.item_name, item.unit, max(float(item.unit_ratio or 1), 0.000001),
                 item.quantity, item.cost_price, subtotal, item.quantity, it_vat_r, it_vat_a
             ))
+
+        from services.supplier_debt_service import sync_supplier_debt
+        if p["supplier_id"] and p["supplier_id"] != req.supplier_id:
+            sync_supplier_debt(cur, p["supplier_id"])
+        if req.supplier_id:
+            sync_supplier_debt(cur, req.supplier_id)
 
         conn.commit()
     except Exception as e:
@@ -748,10 +758,6 @@ def receive_purchase(code: str, req: Optional[PurchaseReceiveRequest] = None, us
         paid_amount = p["paid_amount"] or 0
         final_debt = round(max(0.0, final_total - paid_amount), 2)
 
-        # Cập nhật công nợ NCC theo số nợ thực tế mới
-        if final_debt > 0 and p["supplier_id"]:
-            cur.execute("UPDATE contacts SET debt = debt + ? WHERE id = ?", (final_debt, p["supplier_id"]))
-
         # Ghi sổ quỹ nếu có trả trước nhưng chưa sinh phiếu chi đủ
         if paid_amount > 0:
             cur.execute("SELECT COALESCE(SUM(amount), 0) FROM cashbook WHERE ref_type = 'purchase' AND ref_id = ? AND COALESCE(status, 'active') != 'cancelled'", (purchase_id,))
@@ -775,6 +781,11 @@ def receive_purchase(code: str, req: Optional[PurchaseReceiveRequest] = None, us
             subtotal_amount = ?, vat_amount = ?, total_amount = ?, debt_amount = ?
         WHERE id = ?
         ''', (new_subtotal, vat_amount, final_total, final_debt, purchase_id))
+
+        # Đồng bộ lại tổng công nợ NCC sau khi cập nhật debt_amount mới (tránh cộng trùng nợ từ trạng thái pending)
+        if p["supplier_id"]:
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, p["supplier_id"])
 
         conn.commit()
     except Exception as e:
@@ -819,7 +830,8 @@ def fix_received_shipping_fee(code: str, req: PurchaseShippingFix, user=Depends(
             WHERE id = ?
         """, (new_fee, new_total, new_debt, note, user_name, now_vn, p["id"]))
         if debt_delta and p["supplier_id"]:
-            cur.execute("UPDATE contacts SET debt = MAX(0.0, debt + ?) WHERE id = ?", (debt_delta, p["supplier_id"]))
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, p["supplier_id"])
         conn.commit()
     except HTTPException:
         conn.rollback()
@@ -991,6 +1003,9 @@ def confirm_purchase_order(code: str, user=Depends(require_permission("purchases
             SET status = 'pending', updated_by = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         """, (user_name, p["id"]))
+        if p["supplier_id"]:
+            from services.supplier_debt_service import sync_supplier_debt
+            sync_supplier_debt(cur, p["supplier_id"])
         conn.commit()
         return {"status": "ok", "purchase_code": code, "new_status": "pending", "message": "Đã chuyển đơn nháp sang Đơn Đặt Hàng chính thức (Chờ Nhận Hàng)"}
     except HTTPException:

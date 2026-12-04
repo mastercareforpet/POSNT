@@ -673,7 +673,7 @@
 
 <script>
     // DỮ LIỆU TIẾN ĐỘ CHÍNH XÁC CỦA DỰ ÁN POS PETCARE (Cập nhật 2026-11-06)
-    const ROADMAP_VERSION = 'v8.4-2026-12-03-supplier-fifo-debt-sync';
+    const ROADMAP_VERSION = 'v8.5-2026-12-04-supplier-debt-all-official-orders';
     const DEFAULT_TASKS = [
       { id: 'spa-multi-staff-per-role', cat: 'POS', title: 'Phân Công Nhiều Thợ Cho Mỗi Vai Trên Phiếu Spa (Tắm 1, Tắm 2, Cắt, Nhuộm)', done: true, note: 'Bộ chọn chip + nút "+ Thêm Tắm 2" ở popup ô Thợ và màn Tiến độ; lưu nhiều tên cách dấu phẩy trong cột sẵn có; hoa hồng chia đều công vai (Tắm 2 người giữ 50/50 cấu hình), lệch 0đ với phiếu cũ; bảng/K80/lịch sử hiện đủ Tắm 2.' },
       { id: 'contact-dup-name-spa-wallet-adjust', cat: 'POS', title: 'Cho Phép Trùng Tên Khách Hàng (Chỉ Chặn Trùng SĐT) & Owner/Admin Chỉnh Số Dư Ví Spa', done: true, note: 'Bỏ cảnh báo 409 trùng tên + popup confirm; tắt merge_duplicate_contacts() tự chạy mỗi lần khởi động (từng gộp nhầm khách cùng tên khác SĐT); PUT /api/topup/adjust/{id} nhập số dư mới + lý do bắt buộc, ghi lịch sử type=adjust, không ghi sổ quỹ; nút Chỉnh trong modal Chi tiết KH.' },
@@ -850,7 +850,7 @@
       { id: 'prod-image-upload-pos', cat: 'UI', title: 'Ảnh hàng hóa nén WebP <=300px (Chọn file / Ctrl+V / URL) trên Kho & POS', done: true, note: 'Lưu products.image_url, tự nén canvas WebP ~15KB, hiển thị ở bảng Kho tổng hợp, gợi ý tìm kiếm POS, giỏ hàng POS và phóng to ảnh' },
       { id: 'kiotviet-excel-sync', cat: 'Logic', title: 'Đồng Bộ File Excel KiotViet 2-Pass (935 SP gốc + 110 ĐVT quy đổi + 817 ảnh CDN)', done: true, note: 'Tách Pass 1 (SP gốc, ghi đè tồn kho chuẩn, nạp ảnh CDN đầu tiên, tự tạo nhóm hàng) và Pass 2 (gộp Mã ĐVT Cơ bản + Quy đổi vào item_units)' },
       { id: 'kiotviet-pricelist-multi-sync', cat: 'Logic', title: 'Đồng Bộ File Bảng Giá Tổng Hợp KiotViet Đa Cột (BangGia_KV)', done: true, note: 'Tự nhận diện 5 cột bảng giá trong 1 file, tự tạo 5 Bảng giá + 5 Hạng khách hàng (Nội bộ, Diamond, Gold, Titan, Đại lý), chỉ lưu các mức giá khác Bảng giá chung' },
-      { id: 'supplier-fifo-debt-sync', cat: 'Logic', title: 'Chuẩn Hóa Công Nợ & Trả Nợ FIFO Nhà Cung Cấp (PO + OEM + Danh Bạ)', done: true, note: 'Chỉ trừ đơn đã nhận hàng (loại bỏ hủy/nháp/chờ nhận), xếp chung PO+OEM theo created_at ASC, đồng bộ chia quỹ theo fund_source và cashbook_allocations trên cả Danh bạ NCC và Dòng Tiền; reset paid_amount/deposit_amount = 0 và dọn phiếu chi cũ khi hủy đơn' }
+      { id: 'supplier-fifo-debt-sync', cat: 'Logic', title: 'Chuẩn Hóa Công Nợ & Trả Nợ FIFO Nhà Cung Cấp (PO + OEM + Danh Bạ)', done: true, note: 'Tính nợ cho tất cả đơn chính thức chưa hủy (gồm đã nhận hàng và chờ nhận/đã cọc, loại bỏ hủy/nháp), xếp chung PO+OEM theo created_at ASC, đồng bộ chia quỹ theo fund_source và cashbook_allocations trên cả Danh bạ NCC và Dòng Tiền; reset paid_amount/deposit_amount = 0 và dọn phiếu chi cũ khi hủy đơn; thêm cột Trạng thái ở Chi tiết đối tác' }
     ];
 
     let tasks = [];

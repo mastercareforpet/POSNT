@@ -2742,8 +2742,8 @@ def init_db():
             UPDATE contacts 
             SET debt = ROUND(
                 COALESCE(initial_debt_company, 0) + COALESCE(initial_debt_personal, 0) +
-                COALESCE((SELECT SUM(debt_amount) FROM purchases WHERE supplier_id = contacts.id AND LOWER(COALESCE(status, '')) = 'received' AND COALESCE(debt_amount, 0) > 0), 0) +
-                COALESCE((SELECT SUM(remaining_payment) FROM oem_orders WHERE partner_id = contacts.id AND UPPER(COALESCE(status, '')) IN ('RECEIVED', 'COMPLETED') AND COALESCE(remaining_payment, 0) > 0), 0),
+                COALESCE((SELECT SUM(debt_amount) FROM purchases WHERE supplier_id = contacts.id AND LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'draft') AND COALESCE(debt_amount, 0) > 0), 0) +
+                COALESCE((SELECT SUM(remaining_payment) FROM oem_orders WHERE partner_id = contacts.id AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'DRAFT') AND COALESCE(remaining_payment, 0) > 0), 0),
                 2
             )
             WHERE type = 'supplier'

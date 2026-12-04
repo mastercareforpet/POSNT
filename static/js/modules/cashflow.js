@@ -257,35 +257,56 @@
                     return;
                 }
 
-                tbody.innerHTML = orders.map(o => `
+                tbody.innerHTML = orders.map(o => {
+                    const fundReq = String(o.fund_source_required || o.fund_source || (o.has_vat ? 'COMPANY' : 'PERSONAL')).toUpperCase();
+                    const isCtyFund = fundReq === 'COMPANY';
+                    const stUpper = String(o.status || '').trim().toUpperCase();
+                    let statusBadge = '';
+                    if (stUpper === 'RECEIVED' || stUpper === 'COMPLETED') {
+                        statusBadge = '<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">✅ Đã nhận</span>';
+                    } else if (stUpper === 'PENDING') {
+                        statusBadge = '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">⏳ Chờ nhận</span>';
+                    } else if (stUpper === 'DEPOSITED') {
+                        statusBadge = '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">💰 Đã cọc</span>';
+                    } else if (stUpper) {
+                        statusBadge = `<span class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-semibold">${o.status}</span>`;
+                    }
+                    const vatLabel = o.has_vat ? `Có VAT (${o.vat_rate || 0}%)` : 'Không VAT';
+                    const fundBadge = isCtyFund
+                        ? `<span class="bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 rounded font-bold text-xs">🏢 Quỹ Cty • ${vatLabel}</span>`
+                        : `<span class="bg-sky-100 text-sky-800 border border-sky-200 px-2 py-0.5 rounded font-bold text-xs">👤 Quỹ Cá Nhân • ${vatLabel}</span>`;
+                    const mismatchHint = o.vat_fund_mismatch_warning
+                        ? '<div class="text-[11px] text-amber-700 mt-0.5">⚠️ Đơn có VAT nhưng ghi Quỹ Cá Nhân</div>'
+                        : '';
+                    return `
                     <tr class="border-b hover:bg-slate-50">
                         <td class="p-2 font-mono font-bold text-slate-800">
                             <button type="button" onclick="openCFDOrderDetail('${o.order_type}', ${o.id}, '${o.code}')" class="text-sky-700 hover:underline cursor-pointer" title="Xem chi tiết đơn">${o.code}</button>
                             ${o.order_type === 'OEM' && o.paid_amount > 0 ? `<div class="text-xs text-emerald-700 font-normal">Đã cọc: ${formatMoney(o.paid_amount)} • Quyết toán thực nhận</div>` : ''}
                         </td>
-                        <td class="p-2">
+                        <td class="p-2 whitespace-nowrap">
                             ${o.order_type === 'OEM' 
                                 ? '<span class="bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold text-xs">🏭 OEM</span>' 
                                 : '<span class="bg-sky-100 text-sky-800 px-1.5 py-0.5 rounded font-bold text-xs">📥 Nhập hàng (PO)</span>'
                             }
+                            ${statusBadge}
                         </td>
                         <td class="p-2 text-center">
-                            ${o.has_vat 
-                                ? `<span class="bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 rounded font-bold text-xs">🏢 Có VAT (${o.vat_rate || 0}%) • Quỹ Cty</span>` 
-                                : '<span class="bg-sky-100 text-sky-800 border border-sky-200 px-2 py-0.5 rounded font-bold text-xs">👤 Không VAT • Quỹ Cá Nhân</span>'
-                            }
+                            ${fundBadge}
+                            ${mismatchHint}
                         </td>
                         <td class="p-2 text-gray-500 font-mono text-xs">${formatDateTime(o.created_at) || '-'}</td>
                         <td class="p-2 text-right font-mono font-bold text-slate-700">${formatMoney(o.total_amount || 0)}</td>
                         <td class="p-2 text-right font-mono font-bold text-emerald-600">${formatMoney(o.paid_amount || 0)}</td>
                         <td class="p-2 text-right font-mono font-bold text-rose-600">${formatMoney(o.debt_amount || 0)}</td>
                         <td class="p-2 text-center">
-                            <button onclick="openModalPaySingleOrder('${o.order_type}', ${o.id}, '${o.code}', ${o.debt_amount || 0}, ${supplierId}, '${supplierName.replace(/'/g, "\\'")}', ${o.has_vat ? 1 : 0})" class="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2 py-1 rounded font-bold text-xs shadow-sm">
+                            <button onclick="openModalPaySingleOrder('${o.order_type}', ${o.id}, '${o.code}', ${o.debt_amount || 0}, ${supplierId}, '${supplierName.replace(/'/g, "\\'")}', ${o.has_vat ? 1 : 0}, '${fundReq}')" class="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2 py-1 rounded font-bold text-xs shadow-sm">
                                 💳 Trả đơn này
                             </button>
                         </td>
                     </tr>
-                `).join('');
+                `;
+                }).join('');
             } catch (e) {
                 tbody.innerHTML = `<tr><td colspan="8" class="p-3 text-center text-rose-500">Lỗi: ${e.message}</td></tr>`;
             }
@@ -344,7 +365,7 @@
         }
         window.onCFDPayOrderFundChange = onCFDPayOrderFundChange;
 
-        function openModalPaySingleOrder(orderType, orderId, orderCode, debtAmount, supplierId, supplierName, hasVat = 0) {
+        function openModalPaySingleOrder(orderType, orderId, orderCode, debtAmount, supplierId, supplierName, hasVat = 0, fundSource = null) {
             currentSingleOrderMaxDebt = debtAmount;
             document.getElementById('cfd-pay-order-type').value = orderType;
             document.getElementById('cfd-pay-order-id').value = orderId;
@@ -357,16 +378,19 @@
 
             const radioCompany = document.querySelector('input[name="cfd-pay-order-fund"][value="COMPANY"]');
             const radioPersonal = document.querySelector('input[name="cfd-pay-order-fund"][value="PERSONAL"]');
+            const activeFund = fundSource
+                ? (String(fundSource).toUpperCase() === 'COMPANY' ? 'COMPANY' : 'PERSONAL')
+                : (hasVat ? 'COMPANY' : 'PERSONAL');
 
-            if (hasVat) {
-                if (radioCompany) { radioCompany.checked = true; radioCompany.disabled = false; }
-                if (radioPersonal) { radioPersonal.checked = false; radioPersonal.disabled = true; }
-            } else {
-                if (radioPersonal) { radioPersonal.checked = true; radioPersonal.disabled = false; }
-                if (radioCompany) { radioCompany.checked = false; radioCompany.disabled = true; }
+            if (radioCompany) {
+                radioCompany.checked = (activeFund === 'COMPANY');
+                radioCompany.disabled = false;
+            }
+            if (radioPersonal) {
+                radioPersonal.checked = (activeFund === 'PERSONAL');
+                radioPersonal.disabled = false;
             }
 
-            const activeFund = hasVat ? 'COMPANY' : 'PERSONAL';
             loadCFDPayOrderAccounts(activeFund);
 
             const dateEl = document.getElementById('cfd-pay-order-date');
@@ -922,7 +946,7 @@
             }
 
             container.innerHTML = currentPlanSupplierOrders.map(o => {
-                const isCty = o.has_vat === 1 || o.has_vat === true;
+                const isCty = String(o.fund_source_required || o.fund_source || (o.has_vat ? 'COMPANY' : 'PERSONAL')).toUpperCase() === 'COMPANY';
                 return `
                     <div onclick="selectPlanOrder(${o.id}, '${o.code}', ${o.debt_amount}, ${isCty})" class="p-2.5 rounded-lg border border-slate-200 hover:border-sky-400 hover:bg-sky-50/50 cursor-pointer flex items-center justify-between transition">
                         <div class="flex items-center gap-2">
@@ -930,7 +954,7 @@
                             <div>
                                 <div class="font-bold text-slate-800 text-xs">${o.code}</div>
                                 <div class="text-xs ${isCty ? 'text-blue-700' : 'text-sky-700'} font-semibold">
-                                    ${isCty ? '🏢 Quỹ Cty (Có VAT)' : '👤 Quỹ Cá Nhân'} • ${o.order_type === 'OEM' ? 'OEM' : 'Nhập hàng'}
+                                    ${isCty ? '🏢 Quỹ Cty' : '👤 Quỹ Cá Nhân'}${o.has_vat ? ' (Có VAT)' : ''} • ${o.order_type === 'OEM' ? 'OEM' : 'Nhập hàng'}
                                 </div>
                             </div>
                         </div>
@@ -946,7 +970,8 @@
             // Mặc định chọn đơn đầu tiên
             if (currentPlanSupplierOrders.length > 0) {
                 const first = currentPlanSupplierOrders[0];
-                selectPlanOrder(first.id, first.code, first.debt_amount, first.has_vat === 1 || first.has_vat === true);
+                const firstIsCty = String(first.fund_source_required || first.fund_source || (first.has_vat ? 'COMPANY' : 'PERSONAL')).toUpperCase() === 'COMPANY';
+                selectPlanOrder(first.id, first.code, first.debt_amount, firstIsCty);
             }
         }
 

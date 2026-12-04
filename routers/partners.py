@@ -869,7 +869,7 @@ def get_contact(contact_id: int):
     
     # Lấy lịch sử giao dịch liên quan
     if data["type"] == "customer":
-        cur.execute("SELECT code, created_at, total_amount, paid_amount, (total_amount - paid_amount) as debt, note FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 20", (contact_id,))
+        cur.execute("SELECT code, created_at, total_amount, paid_amount, (total_amount - paid_amount) as debt, status, note FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 20", (contact_id,))
         data["history"] = [dict(r) for r in cur.fetchall()]
     else:
         # NCC: gộp cả phiếu nhập (purchases) VÀ đơn gia công OEM, sort chung theo ngày

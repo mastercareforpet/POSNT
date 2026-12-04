@@ -1,12 +1,26 @@
 # PROJECT STATE — POS Petcare & Retail (Cloud D1 + Vercel + Local dual-server)
 
-**Checkpoint:** 2026-12-03 — Chuan hoa logic tru no FIFO NCC: chi tru don da nhan hang (loai huy/nhap/chua nhan), xep chung PO+OEM theo ngay tao, sua huy phieu nhap khong an no dau ky, dong bo Danh ba NCC & Dong Tien
-**Checkpoint truoc:** 2026-12-02 — Sua loc nhan vien dang lam viec tren Bang Luong/Cham Cong, thuong sinh nhat > 0 cong, va tach tab rieng Thuong, Phat & Phu Cap
+**Checkpoint:** 2026-12-04 — Khoi phuc cong no don chinh thuc chua huy (pending/DEPOSITED) cho NCC, loai draft/cancelled; them trang thai don o Chi tiet NCC & sua nhan Quy Cty/Ca nhan
+**Checkpoint truoc:** 2026-12-03 — Chuan hoa logic tru no FIFO NCC: chi tru don da nhan hang (loai huy/nhap/chua nhan), xep chung PO+OEM theo ngay tao, sua huy phieu nhap khong an no dau ky, dong bo Danh ba NCC & Dong Tien
 **Lich su checkpoint:** .ai/checkpoints/PROJECT_STATE.json, .ai/checkpoints/CHECKPOINT_2026_10_25.md
 **Server:** Local http://127.0.0.1:8998 (MCare, data/pos.db) + :8997 (PetNT, data/pos_instance2.db)
 **Cloud:** https://mcare.mastercareforpet.com & https://petnt.mastercareforpet.com (Cloudflare Workers + Durable Object SQLite) | Vercel cu: mcarepet.vercel.app, petnt.vercel.app
 **Remote:** https://github.com/mastercareforpet/pos-pet-oem.git (nhanh hien tai: merge-main-into-cloudflare)
 **Version:** v3.6.121+ (version_helper.py + git)
+
+---
+
+## 1. Phiên Hiện Tại (2026-12-04) — Khôi phục công nợ đơn chờ nhận/đã cọc & hiện trạng thái đơn ở Chi tiết NCC
+
+- **Van de (anh bao kem anh Chanh Nemo):** Sau ban sua `7e2aa9e`, tat ca NCC bi hien thi thieu cong no (vd Anh Chanh Nemo co tong phieu no 30.393.000d nhung Chi tiet chi hien 18.470.730d) do `PO_DEBT_WHERE`/`OEM_DEBT_WHERE` chi tinh `received`/`RECEIVED`/`COMPLETED`, loai ca phieu chinh thuc `pending` (Cho nhan) va `DEPOSITED` (Da coc); bang Lich su trong `Chi tiet NCC` thieu cot Trang thai va `Xem don no` nhan quy PO theo VAT thay vi `fund_source`.
+- **Fix:**
+  - `services/supplier_debt_service.py`: doi `PO_DEBT_WHERE` sang `LOWER(COALESCE(p.status, '')) NOT IN ('cancelled', 'draft')` va `OEM_DEBT_WHERE` sang `UPPER(COALESCE(o.status, '')) NOT IN ('CANCELLED', 'DRAFT')`; chuan hoa `fund_source` (`COMPANY`/`PERSONAL`) va `has_vat` cho PO/OEM.
+  - `routers/oem.py`, `routers/purchases.py`, `database.py:init_db()`, `routers/ai_assistant.py`: dung `sync_supplier_debt` thay vi cong/tru `contacts.debt` thu cong khi tao/sua/chot/coc/nhan hang/huy/sua phi ship; `pay_single_order_debt` chan `cancelled` va `draft`, cho phep thanh toan `pending`/`DEPOSITED`.
+  - `routers/partners.py`, `templates/index.html`, `static/js/modules/contacts.js`, `static/js/modules/cashflow.js`: them cot `Trang Thai` + badge vao modal `Chi Tiet Doi Tac`; `viewCFDSupplierOrders`, `openModalPaySingleOrder`, `renderPlanOrdersDropdown` hien dung Quy Cty/Ca nhan theo `fund_source` thuc te va bo khoa radio cung.
+
+## 2. Bằng Chứng Kiểm Thử
+- `tests/test_supplier_fifo_excludes_cancelled_and_unreceived.py` + `test_pay_single_order_debt.py` + 8 bo test cong no/OEM/cashbook/checkpoint/git-hygiene + `node --check` `contacts.js`/`cashflow.js`.
+- Can deploy Cloudflare (`cd cloudflare && python build.py && npx wrangler deploy`) de day len `pos-mcare` va `pos-petnt`.
 
 ---
 
@@ -48,45 +62,19 @@
 
 ---
 
-## Phien 2026-11-20 — Soft-cancel Purchases & OEM + Lich Su Da Huy + Dong bo Nguon tien/Tai khoan
+## Phien 2026-11-20 & 2026-11-19 — Soft-cancel PO/OEM, Dong bo Nguon tien & Merge Cloudflare
 
-## 1. Phiên Hiện Tại (2026-11-20)
-- **Van de goc (/brainstorming do user neu):** (1) Huy phieu nhap/don OEM = DELETE xoa cung khoi DB -> mat dau, khong xem lai duoc; (2) Khi tra no phieu nhap, dropdown "Nguon tien" doc lap voi "Chi tu tai khoan" -> chon tai khoan Cty nhung van ghi nhan no Ca Nhan do khong dong bo.
-- **Fix purchases (routers/purchases.py, database.py, templates/index.html, static/js/modules/purchases.js):** DELETE /api/purchases/{code} doi thanh soft-cancel (UPDATE status='cancelled', cancelled_at/by/reason), giu cashbook (noi note thay vi xoa); them sub-tab "Lich Su Da Huy" trong man Nhap Hang; GET /api/purchases nhan filter ?status=; modal tra no doi dropdown "Nguon tien" thanh badge tu dong theo owner_type cua tai khoan da chon.
-- **Fix OEM tuong tu (routers/oem.py, static/js/modules/productions.js, templates/index.html):** DELETE /api/oem/orders/{id} soft-cancel (status='CANCELLED'), giu nguyen hoan kho/NVL/no NCC; them option "Da huy (Lich su)" vao dropdown loc trang thai; an nut Sua/Xoa khi da huy; hoi ly do huy. pay_single_order_debt (oem.py) da dung tu truoc — KHONG co bug #2 nhu purchases.
-- **Migration:** database.py them cancelled_at/cancelled_by/cancel_reason vao purchases + oem_orders (idempotent).
-- **Verify Cloudflare:** chay full flow qua POS_DB_BACKEND=do_fake (gia lap Durable Object) cho ca purchases va OEM — khong crash, giu dung status + audit trail. Deploy = cd cloudflare && python build.py && npx wrangler deploy (khong doi secret).
-- **Test:** Sua 2 test cu (test_oem_order_edit_delete.py, test_oem_order_discount_modes.py) khop hanh vi soft-cancel moi. Toan bo pytest lien quan pass; 3 fail con lai xac nhan pre-existing qua git stash.
-
-## 2. Bằng Chứng Kiểm Thử
-- `do_fake` backend (Durable Object giả lập): tạo→nhận hàng/cọc→hủy cho cả purchases và OEM, record giữ status đúng, nợ hoàn tác đúng, không crash.
-- `pytest` toàn bộ test liên quan purchases/OEM/checkpoint/git-hygiene/do_db_adapter: pass; 3 fail xác nhận pre-existing (so sánh qua `git stash` với bản gốc).
+- **2026-11-20:** Chuyen `DELETE /api/purchases/{code}` & `/api/oem/orders/{id}` sang soft-cancel (`cancelled`/`CANCELLED`), them tab Lich Su Da Huy, dong bo badge Nguon tien theo `owner_type` tai khoan; xac nhan `POS_DB_BACKEND=do_fake`.
+- **2026-11-19:** Gop `petcare2/main` vao `merge-main-into-cloudflare` (commit `13a2d2a`), giu tinh nang Cloudflare (Web Push, PWA, Durable Object) + gatekeeper `AGENTS.md`.
+- **Ha tang Cloudflare (tu 2026-11-10):** `pos-mcare` & `pos-petnt` (Python Workers + Durable Object SQLite, `do_db.py`, `cloudflare/entry.py`, `cloudflare/build.py`), Web Push + cron keep-warm.
 
 ---
-
-## Phien Merge (2026-11-19) — Gop petcare2/main vao merge-main-into-cloudflare
-- Gop 19 file conflict giua nhanh Cloudflare (HEAD faaee4f) va petcare2/main (b010c60), dung skill merge-reconciler. Giu toan bo tinh nang Cloudflare (Web Push, PWA, Durable Object) + gatekeeper AGENTS.md/CLAUDE.md tu sinh tu petcare2/main.
-- **Su co & bai hoc:** 4 file bi git tu 3-way-merge "sach" (mat init_db()) — luon diff lai toan file, khong tin "file M khong marker" la dung. git stash giua luc merge do xoa .git/MERGE_HEAD -> phuc hoi thu cong + commit lai dung (13a2d2a, 2 parent).
-- **Kiem thu:** test_checkpoint_integrity.py + test_git_hygiene.py 11/11 pass.
-
----
-
-## Ha tang Cloudflare (chay tu 2026-11-10)
-- **Live:** pos-mcare & pos-petnt — Python Workers + Durable Object SQLite, goi Workers Paid. do_db.py (adapter sqlite3 -> ctx.storage.sql), cloudflare/entry.py, cloudflare/build.py. Huong dan: cloudflare/HUONG_DAN_CLOUDFLARE.md.
-- **Web Push** (services/web_push.py) thay Telegram bao don moi. **Keep-warm:** cron moi phut 6:00-23:59 VN.
-- **Con ton:** viet lai Worker cong vao bang JS cho nhe; git push nhanh cloudflare-workers len remote goc.
-
----
-
-## Viec Ke Tiep (Next Priority Tasks)
 
 ## 4. Việc Kế Tiếp
-- [ ] User test truc tiep luong huy phieu nhap/OEM + tra no chon tai khoan Cty tren server local (:8998) truoc khi push len Cloudflare.
-- [ ] Deploy cloudflare/build.py + wrangler deploy cho ca pos-mcare va pos-petnt sau khi user xac nhan test OK.
+- [ ] Deploy `cloudflare/build.py` + `npx wrangler deploy` cho `pos-mcare` va `pos-petnt` sau khi user test OK.
 - [ ] Dong bo don thuc te Thang 10/2026 tren Ban Hang San TMDT -> Pancake va doi soat bang luong thang 10.
 
 ---
 
 ## Phien Ban & Ha Tang
-- Chay: Cloudflare Workers + Durable Object (chinh) | Vercel Edge Static CDN (cu, du phong).
-- Nhanh Git hien tai: merge-main-into-cloudflare.
+- Chay: Cloudflare Workers + Durable Object (chinh) | Vercel Edge Static CDN (cu, du phong) | Nhanh Git: `merge-main-into-cloudflare`.

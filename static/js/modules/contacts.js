@@ -747,19 +747,41 @@
                     if (secWalletHist) secWalletHist.classList.add('hidden');
                 }
 
+                const formatHistoryStatusBadge = (rawStatus) => {
+                    const st = String(rawStatus || '').trim().toUpperCase();
+                    if (!st) return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[11px] font-semibold">—</span>';
+                    if (st === 'CANCELLED') return '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[11px] font-bold">❌ Đã hủy</span>';
+                    if (st === 'DRAFT') return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold">📝 Nháp</span>';
+                    if (st === 'RECEIVED' || st === 'COMPLETED') {
+                        const lbl = data.type === 'customer' ? '✅ Hoàn thành' : '✅ Đã nhập';
+                        return `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[11px] font-bold">${lbl}</span>`;
+                    }
+                    if (st === 'PENDING') return '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold">⏳ Chờ nhận</span>';
+                    if (st === 'DEPOSITED') return '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-bold">💰 Đã cọc</span>';
+                    if (st === 'PRODUCING' || st === 'SENT') return `<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 text-[11px] font-bold">${typeof escapeHtml === 'function' ? escapeHtml(rawStatus) : rawStatus}</span>`;
+                    return `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-semibold">${typeof escapeHtml === 'function' ? escapeHtml(rawStatus) : rawStatus}</span>`;
+                };
+
                 const tbHist = document.getElementById('detail-contact-history');
                 if (data.history && data.history.length > 0) {
-                    tbHist.innerHTML = data.history.map(h => `
-                        <tr class="border-b hover:bg-gray-50">
-                            <td class="p-2 font-mono font-bold text-sky-700">${h.code}</td>
+                    tbHist.innerHTML = data.history.map(h => {
+                        const stUpper = String(h.status || '').trim().toUpperCase();
+                        const isCancelled = stUpper === 'CANCELLED';
+                        const isDraft = stUpper === 'DRAFT';
+                        const rowCls = (isCancelled || isDraft) ? 'border-b bg-slate-50/60 text-slate-400' : 'border-b hover:bg-gray-50';
+                        const debtCls = (isCancelled || isDraft) ? 'text-slate-400 line-through' : 'text-rose-600 font-bold';
+                        return `
+                        <tr class="${rowCls}">
+                            <td class="p-2 font-mono font-bold ${isCancelled ? 'text-slate-400 line-through' : 'text-sky-700'}">${h.code}</td>
                             <td class="p-2 text-gray-500">${formatDateTime(h.created_at) || '-'}</td>
+                            <td class="p-2 text-center whitespace-nowrap">${formatHistoryStatusBadge(h.status)}</td>
                             <td class="p-2 text-right font-mono font-bold">${formatMoney(h.total_amount)}</td>
-                            <td class="p-2 text-right font-mono text-emerald-600">${formatMoney(h.paid_amount)}</td>
-                            <td class="p-2 text-right font-mono text-rose-600 font-bold">${formatMoney(h.debt)}</td>
-                        </tr>
-                    `).join('');
+                            <td class="p-2 text-right font-mono ${isCancelled ? 'text-slate-400' : 'text-emerald-600'}">${formatMoney(h.paid_amount)}</td>
+                            <td class="p-2 text-right font-mono ${debtCls}">${formatMoney(h.debt)}</td>
+                        </tr>`;
+                    }).join('');
                 } else {
-                    tbHist.innerHTML = '<tr><td colspan="5" class="p-3 text-center text-gray-400">Chưa có lịch sử giao dịch</td></tr>';
+                    tbHist.innerHTML = '<tr><td colspan="6" class="p-3 text-center text-gray-400">Chưa có lịch sử giao dịch</td></tr>';
                 }
 
                 const tbCash = document.getElementById('detail-contact-cashbook');

@@ -1,10 +1,10 @@
 """Dịch vụ công nợ Nhà cung cấp dùng chung (chuẩn FIFO, tách Quỹ Cty / Cá Nhân).
 
 Quy tắc chuẩn:
-1. Chỉ tính công nợ thực tế cho đơn ĐÃ NHẬN HÀNG:
-   - Phiếu nhập (purchases): LOWER(COALESCE(status, '')) = 'received' AND debt_amount > 0
-   - Đơn gia công (oem_orders): UPPER(COALESCE(status, '')) IN ('RECEIVED', 'COMPLETED') AND remaining_payment > 0
-   - Loại bỏ hoàn toàn đơn Nháp (draft/DRAFT), Chờ nhận/Đã cọc (pending/DEPOSITED), Đã hủy (cancelled/CANCELLED).
+1. Tính công nợ cho tất cả đơn CHÍNH THỨC chưa hủy (bao gồm cả đã nhận hàng lẫn chờ nhận/đã cọc):
+   - Phiếu nhập (purchases): LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'draft') AND debt_amount > 0
+   - Đơn gia công (oem_orders): UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'DRAFT') AND remaining_payment > 0
+   - Loại bỏ hoàn toàn đơn Nháp (draft/DRAFT) và Đã hủy (cancelled/CANCELLED).
 2. Phân quỹ theo đúng fund_source đã chọn trên đơn ('COMPANY' vs khác 'COMPANY').
 3. Thứ tự FIFO khi trả nợ gộp: gộp chung PO + OEM, sắp theo ngày tạo tăng dần (created_at ASC, id ASC).
 4. Phần tiền dư sau khi cấn trừ hết đơn mới trừ vào nợ đầu kỳ (initial_debt_company / initial_debt_personal).
@@ -15,8 +15,8 @@ from typing import Optional, List, Dict, Any
 from fastapi import HTTPException
 from routers.cashbook import generate_cashbook_code
 
-PO_DEBT_WHERE = "LOWER(COALESCE(p.status, '')) = 'received' AND COALESCE(p.debt_amount, 0) > 0"
-OEM_DEBT_WHERE = "UPPER(COALESCE(o.status, '')) IN ('RECEIVED', 'COMPLETED') AND COALESCE(o.remaining_payment, 0) > 0"
+PO_DEBT_WHERE = "LOWER(COALESCE(p.status, '')) NOT IN ('cancelled', 'draft') AND COALESCE(p.debt_amount, 0) > 0"
+OEM_DEBT_WHERE = "UPPER(COALESCE(o.status, '')) NOT IN ('CANCELLED', 'DRAFT') AND COALESCE(o.remaining_payment, 0) > 0"
 
 
 def fund_company_sql(alias: str = "") -> str:
@@ -33,20 +33,36 @@ def is_po_received(status: Optional[str]) -> bool:
     return (status or "").strip().lower() == "received"
 
 
+def is_po_draft(status: Optional[str]) -> bool:
+    return (status or "").strip().lower() == "draft"
+
+
 def is_po_cancelled(status: Optional[str]) -> bool:
     return (status or "").strip().lower() == "cancelled"
+
+
+def is_po_payable(status: Optional[str]) -> bool:
+    return not is_po_cancelled(status) and not is_po_draft(status)
 
 
 def is_oem_received(status: Optional[str]) -> bool:
     return (status or "").strip().upper() in ("RECEIVED", "COMPLETED")
 
 
+def is_oem_draft(status: Optional[str]) -> bool:
+    return (status or "").strip().upper() == "DRAFT"
+
+
 def is_oem_cancelled(status: Optional[str]) -> bool:
     return (status or "").strip().upper() == "CANCELLED"
 
 
+def is_oem_payable(status: Optional[str]) -> bool:
+    return not is_oem_cancelled(status) and not is_oem_draft(status)
+
+
 def sync_supplier_debt(cur, supplier_id: Optional[int] = None) -> None:
-    """Đồng bộ contacts.debt = initial_debt_company + initial_debt_personal + đơn PO/OEM đã nhận còn nợ."""
+    """Đồng bộ contacts.debt = initial_debt_company + initial_debt_personal + đơn PO/OEM chính thức còn nợ."""
     where_clause = "type = 'supplier' AND id = ?" if supplier_id is not None else "type = 'supplier'"
     params = (supplier_id,) if supplier_id is not None else ()
     cur.execute(
@@ -73,7 +89,7 @@ def sync_supplier_debt(cur, supplier_id: Optional[int] = None) -> None:
 def list_eligible_supplier_debt_orders(
     cur, supplier_id: int, fund_source: Optional[str] = None
 ) -> List[Dict[str, Any]]:
-    """Lấy danh sách đơn PO + OEM đã nhận hàng còn nợ của NCC, sắp theo FIFO (created_at ASC, id ASC)."""
+    """Lấy danh sách đơn PO + OEM chính thức (chưa hủy, không phải nháp) còn nợ của NCC, sắp theo FIFO (created_at ASC, id ASC)."""
     po_fund_sql = ""
     oem_fund_sql = ""
     if fund_source is not None:
@@ -86,7 +102,8 @@ def list_eligible_supplier_debt_orders(
         SELECT
             p.id, p.code, p.created_at, p.total_amount, p.paid_amount, p.debt_amount, p.status,
             'PURCHASE' as order_type,
-            p.vat_rate, p.vat_amount, p.fund_source,
+            p.vat_rate, p.vat_amount,
+            CASE WHEN {fund_company_sql('p')} THEN 'COMPANY' ELSE 'PERSONAL' END as fund_source,
             CASE WHEN (p.vat_rate > 0 OR p.vat_amount > 0) THEN 1 ELSE 0 END as has_vat
         FROM purchases p
         WHERE p.supplier_id = ? AND {PO_DEBT_WHERE}{po_fund_sql}
@@ -102,8 +119,9 @@ def list_eligible_supplier_debt_orders(
             o.id, o.code, o.created_at, o.total_final_amount as total_amount, o.deposit_amount as paid_amount,
             o.remaining_payment as debt_amount, o.status,
             'OEM' as order_type,
-            o.vat_percent as vat_rate, 0 as vat_amount, o.fund_source,
-            CASE WHEN (o.vat_percent > 0 OR UPPER(COALESCE(o.fund_source, '')) = 'COMPANY') THEN 1 ELSE 0 END as has_vat
+            o.vat_percent as vat_rate, 0 as vat_amount,
+            CASE WHEN {fund_company_sql('o')} THEN 'COMPANY' ELSE 'PERSONAL' END as fund_source,
+            CASE WHEN (o.vat_percent > 0) THEN 1 ELSE 0 END as has_vat
         FROM oem_orders o
         WHERE o.partner_id = ? AND {OEM_DEBT_WHERE}{oem_fund_sql}
         ORDER BY COALESCE(o.created_at, '') ASC, o.id ASC

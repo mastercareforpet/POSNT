@@ -1019,8 +1019,8 @@ def get_staff_briefing(user: dict = Depends(get_current_user)):
                 """,
                 (),
             ),
-            ("SELECT COALESCE(SUM(debt_amount), 0) as debt_p FROM purchases WHERE LOWER(COALESCE(status, '')) = 'received' AND COALESCE(debt_amount, 0) > 0", ()),
-            ("SELECT COALESCE(SUM(remaining_payment), 0) as debt_o FROM oem_orders WHERE UPPER(COALESCE(status, '')) IN ('RECEIVED', 'COMPLETED') AND COALESCE(remaining_payment, 0) > 0", ()),
+            ("SELECT COALESCE(SUM(debt_amount), 0) as debt_p FROM purchases WHERE LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'draft') AND COALESCE(debt_amount, 0) > 0", ()),
+            ("SELECT COALESCE(SUM(remaining_payment), 0) as debt_o FROM oem_orders WHERE UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'DRAFT') AND COALESCE(remaining_payment, 0) > 0", ()),
             (
                 """
                 SELECT pr.id, pr.code, pr.department, pr.priority, pr.created_by, pr.created_at, pr.note,

@@ -1306,7 +1306,8 @@
             sumCredit += Number(day.credit) || 0;
 
             let codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-500">-</span>`;
-            if (day.code === 'X') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">X (1.0)</span>`;
+            if (day.code === '2X') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-teal-100 text-teal-800 border border-teal-300">2X (2.0)</span>`;
+            else if (day.code === 'X') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">X (1.0)</span>`;
             else if (day.code === 'X/2') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-sky-100 text-sky-800 border border-sky-200">X/2 (0.5)</span>`;
             else if (day.code === 'TV') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">TV (1.0)</span>`;
             else if (day.code === 'TV/2') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-200 text-amber-900 border border-amber-300">TV/2 (0.5)</span>`;
@@ -1528,7 +1529,8 @@
                 } else {
                     const codeVal = dayRes.code || (dm.isSun ? 'CN' : '-');
                     let cls = dm.isSun ? "bg-rose-50/90 text-rose-700 font-semibold" : "text-slate-600";
-                    if (dayRes.code === 'X') cls = dm.isSun ? "font-bold text-emerald-700 bg-rose-50" : "font-bold text-emerald-600 bg-emerald-50/50";
+                    if (dayRes.code === '2X') cls = dm.isSun ? "font-bold text-teal-800 bg-rose-50" : "font-bold text-teal-700 bg-teal-50";
+                    else if (dayRes.code === 'X') cls = dm.isSun ? "font-bold text-emerald-700 bg-rose-50" : "font-bold text-emerald-600 bg-emerald-50/50";
                     else if (dayRes.code === 'X/2') cls = dm.isSun ? "font-bold text-sky-700 bg-rose-50" : "font-bold text-sky-600 bg-sky-50/50";
                     else if (dayRes.code === 'TV') cls = dm.isSun ? "font-bold text-amber-700 bg-rose-50" : "font-bold text-amber-600 bg-amber-50/50";
                     else if (dayRes.code === 'TV/2') cls = "font-bold text-amber-900 bg-amber-100/80 border border-amber-300";
@@ -2697,7 +2699,8 @@
         let resolvedCode = currentCode || 'X';
         if (dayObj && dayObj.credit_override !== null && dayObj.credit_override !== undefined) {
             const ov = Number(dayObj.credit_override);
-            if (ov >= 1) resolvedCode = dayObj.probation ? 'TV' : 'X';
+            if (ov >= 2) resolvedCode = dayObj.probation ? '2TV' : '2X';
+            else if (ov >= 1) resolvedCode = dayObj.probation ? 'TV' : 'X';
             else if (ov >= 0.5) resolvedCode = dayObj.probation ? 'TV/2' : 'X/2';
             else resolvedCode = 'V';
         } else if (dayObj && dayObj.leave_type) {
@@ -3332,7 +3335,8 @@
             sumPen += Number(d.penalty) || 0;
 
             let codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-500">-</span>`;
-            if (d.code === 'X') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">X (1.0)</span>`;
+            if (d.code === '2X') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-teal-100 text-teal-800 border border-teal-300">2X (2.0)</span>`;
+            else if (d.code === 'X') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">X (1.0)</span>`;
             else if (d.code === 'X/2') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-sky-100 text-sky-800 border border-sky-200">X/2 (0.5)</span>`;
             else if (d.code === 'TV') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">TV (1.0)</span>`;
             else if (d.code === 'TV/2') codeBadge = `<span class="px-2 py-0.5 rounded text-xs font-bold bg-amber-200 text-amber-900 border border-amber-300">TV/2 (0.5)</span>`;

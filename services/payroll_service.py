@@ -202,7 +202,20 @@ def assert_month_open(cur, d) -> None:
         raise HTTPException(400, f"Bảng lương tháng {d.month:02d}/{d.year} đã chốt, không sửa được dữ liệu của tháng này")
 
 
-def is_probation(staff, d: date) -> bool:
+def is_tts_staff(staff, block: Block = None) -> bool:
+    """Thực tập sinh (theo chức vụ hoặc khối ca ~4h) hưởng 100% mức lương hồ sơ, không áp 85% thử việc."""
+    s = dict(staff)
+    pos = (s.get("position") or "").lower()
+    if "thực tập" in pos or "tts" in pos:
+        return True
+    if block is not None and ((0 < block.std_hours <= 4.5) or ("tts" in (block.name or "").lower())):
+        return True
+    return False
+
+
+def is_probation(staff, d: date, block: Block = None) -> bool:
+    if is_tts_staff(staff, block):
+        return False
     start = _d(staff["probation_start"]) or _d(staff["hire_date"])
     official = _d(staff["official_date"])
     return bool(start) and d >= start and (official is None or d < official)
@@ -260,7 +273,7 @@ def build_days(cur, staff, block: Block, rules: Rules, first: date, last: date, 
         out.append(classify_day(DayInput(
             work_date=d, punches=punches, leave=leave_val,
             is_holiday=iso in holidays, waive=waive_val,
-            employed=is_employed(staff, d), probation=is_probation(staff, d),
+            employed=is_employed(staff, d), probation=is_probation(staff, d, block),
             exempt=exempt, no_attendance_data=period_no_att,
             credit_override=credit_ov), block, rules))
     return out
@@ -304,7 +317,7 @@ def compute_line(cur, staff, y, m, first, last, today, rules, blocks, sales, spa
                 (s["id"], first.isoformat(), last.isoformat()))
     ot_off = ot_prob = 0.0
     for o in cur.fetchall():
-        if is_probation(s, _d(o["work_date"])):
+        if is_probation(s, _d(o["work_date"]), block):
             ot_prob += float(o["hours"])
         else:
             ot_off += float(o["hours"])
@@ -346,7 +359,7 @@ def compute_line(cur, staff, y, m, first, last, today, rules, blocks, sales, spa
         pct = (p["net_rounded"] - prev_net) * 100 / prev_net
         if abs(pct) >= rules.alert_change_pct:
             anomalies.append(f"Thực lãnh {pct:+.0f}% so với tháng trước ({prev_net:,.0f} → {p['net_rounded']:,})".replace(",", "."))
-    in_prob = (p["days_probation"] > 0 and p["days_official"] == 0) or is_probation(s, last)
+    in_prob = (p["days_probation"] > 0 and p["days_official"] == 0) or is_probation(s, last, block)
     p.update({"staff_id": s["id"], "name": s["name"], "employee_code": s["employee_code"] or "",
               "position": s["position"] or "", "block": block.name,
               "contractual_status": "Thử việc" if in_prob else "Chính thức",

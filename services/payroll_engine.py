@@ -124,10 +124,18 @@ class DayInput:
     credit_override: Optional[float] = None  # Ghi đè công thủ công (1.0 / 0.5 / 0.0) mà vẫn giữ giờ quẹt thật
 
 
+def _is_tts_block(b: Block) -> bool:
+    """Khối thực tập sinh 1 ca (~4h/ngày): làm 1 ca = 1 công, làm full ngày (>= 7h) = 2 công."""
+    return (0 < b.std_hours <= 4.5) or ("tts" in (b.name or "").lower())
+
+
 def day_thresholds(b: Block, r: Rules) -> tuple:
-    """(phút đủ công, phút nửa công) theo độ dài ca của khối: ca 4h (TTS 1 ca) làm đủ 4h = 1 công."""
+    """(phút đủ công, phút nửa công) theo độ dài ca của khối: ca 4h (TTS 1 ca) được du di 30p (>=3.5h = 1 công)."""
     shift = max(0, b.end - b.start - b.lunch)
-    full = min(r.full_day_min, shift) if shift else r.full_day_min
+    if _is_tts_block(b) and shift > 60:
+        full = min(r.full_day_min, shift - 30)
+    else:
+        full = min(r.full_day_min, shift) if shift else r.full_day_min
     return full, min(r.half_day_min, full // 2)
 
 
@@ -239,14 +247,25 @@ def classify_day(d: DayInput, b: Block, r: Rules) -> DayResult:
     base = "TV" if d.probation else "X"
     if d.credit_override is not None:
         credit = float(d.credit_override)
-        res.code = base if credit >= 1.0 else (f"{base}/2" if credit >= 0.5 else "")
+        if credit >= 2.0:
+            res.code = f"2{base}"
+        elif credit >= 1.0:
+            res.code = base
+        elif credit >= 0.5:
+            res.code = f"{base}/2"
+        else:
+            res.code = ""
     elif d.leave in ("off_morning", "off_afternoon"):
         credit = 0.5
         res.code = f"{base}/2"
     else:
         full_min, half_min = day_thresholds(b, r)
-        credit = 1.0 if worked >= full_min else (0.5 if worked >= half_min else 0.0)
-        res.code = base if credit == 1.0 else (base + "/2" if credit == 0.5 else "")
+        if _is_tts_block(b) and worked >= r.full_day_min:
+            credit = 2.0
+            res.code = f"2{base}"
+        else:
+            credit = 1.0 if worked >= full_min else (0.5 if worked >= half_min else 0.0)
+            res.code = base if credit == 1.0 else (base + "/2" if credit == 0.5 else "")
     res.credit = credit
 
     if cin is not None and cin > start:
@@ -260,7 +279,7 @@ def classify_day(d: DayInput, b: Block, r: Rules) -> DayResult:
     if cout is not None and cout < end:
         res.early_min = end - cout
         res.violations.append("early")
-    if cout is not None and d.leave != "off_afternoon" and cout - b.end >= r.ot_min_minutes:
+    if cout is not None and d.leave != "off_afternoon" and not (_is_tts_block(b) and res.credit >= 2.0) and cout - b.end >= r.ot_min_minutes:
         res.ot_suggest_hours = _mround_half((cout - b.end) / 60)
     res.penalty = 0 if d.waive else pen
     return res

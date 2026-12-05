@@ -1,6 +1,6 @@
 # PROJECT STATE — POS Petcare & Retail (Cloud D1 + Vercel + Local dual-server)
 
-**Checkpoint:** 2026-12-05 — Them Bao cao chi tiet tinh luong cho Sep xem: Excel 5 sheet (export-boss) & Ban in/PDF A4 gop toan bo nhan su (boss-report)
+**Checkpoint:** 2026-12-05 — Sua tinh cong Thuc tap sinh (1 ca = 1 cong du di 30p, full ngay >= 7h = 2 cong 2X, bo ap 85% TV, ho tro chinh tay 2X) & Bao cao chi tiet tinh luong cho Sep (Excel 5 sheet + In/PDF A4)
 **Checkpoint truoc:** 2026-12-04 — Khoi phuc cong no don chinh thuc chua huy (pending/DEPOSITED) cho NCC, loai draft/cancelled; them trang thai don o Chi tiet NCC & sua nhan Quy Cty/Ca nhan
 **Lich su checkpoint:** .ai/checkpoints/PROJECT_STATE.json, .ai/checkpoints/CHECKPOINT_2026_10_25.md
 **Server:** Local http://127.0.0.1:8998 (MCare, data/pos.db) + :8997 (PetNT, data/pos_instance2.db)

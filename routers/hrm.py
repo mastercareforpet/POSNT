@@ -820,6 +820,11 @@ def upsert_attendance(a: AttendanceIn, user=Depends(require_permission(PERM))):
             leave_type = "off_afternoon"
             credit_override = None
             punches_raw = ["08:00", "12:00"]
+    elif lt in ("2X", "2TV"):
+        leave_type = None
+        credit_override = 2.0
+        if not punches_raw:
+            punches_raw = ["08:00", "17:30"]
     elif lt in ("X", "TV"):
         leave_type = None
         credit_override = 1.0

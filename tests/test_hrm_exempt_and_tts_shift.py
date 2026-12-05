@@ -42,3 +42,35 @@ def test_office_block_thresholds_unchanged():
 def test_make_up_day():
     assert (day(VP, TUE, leave="off").credit, day(VP, TUE, leave="off").penalty) == (0.0, 0)
     assert day(VP, SUN, ["08:00", "17:30"]).credit == 1.0   # làm bù CN có quẹt = 1 công
+
+
+def test_tts_grace_30m_and_full_day_2_credits_no_ot():
+    # Đi trễ 15p trên ca 4h (225p >= 210p) vẫn đủ 1.0 công (vẫn phạt trễ)
+    late_ok = day(TTS_SANG, TUE, ["08:15", "12:00"])
+    assert late_ok.credit == 1.0
+    assert late_ok.code == "X"
+    assert late_ok.late_min == 15
+    assert late_ok.penalty > 0
+
+    # Làm full ngày (08:00 -> 17:30) trên khối TTS = 2.0 công (2X), không gợi ý OT
+    full_day = day(TTS_SANG, TUE, ["08:00", "17:30"])
+    assert full_day.credit == 2.0
+    assert full_day.code == "2X"
+    assert full_day.ot_suggest_hours == 0.0
+
+    # Hôm sau nghỉ có đơn OFF -> 0 công, 0 phạt; tổng 2 ngày = 2.0 công
+    off_next = day(TTS_SANG, date(2026, 11, 4), leave="off")
+    assert (off_next.code, off_next.credit, off_next.penalty) == ("OFF", 0.0, 0)
+    assert full_day.credit + off_next.credit == 2.0
+
+
+def test_tts_not_treated_as_probation():
+    from services.payroll_service import is_probation
+    tts_staff = {"position": "Thực tập sinh", "hire_date": "2026-11-01", "probation_start": None, "official_date": None}
+    assert is_probation(tts_staff, TUE, TTS_SANG) is False
+    assert is_probation(tts_staff, TUE, VP) is False
+
+
+def test_tts_credit_override_2x():
+    r = day(TTS_SANG, TUE, ["08:00", "12:00"], credit_override=2.0)
+    assert (r.code, r.credit) == ("2X", 2.0)

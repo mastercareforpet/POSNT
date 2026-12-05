@@ -673,8 +673,9 @@
 
 <script>
     // DỮ LIỆU TIẾN ĐỘ CHÍNH XÁC CỦA DỰ ÁN POS PETCARE (Cập nhật 2026-11-06)
-    const ROADMAP_VERSION = 'v8.5-2026-12-04-supplier-debt-all-official-orders';
+    const ROADMAP_VERSION = 'v8.6-2026-12-05-koc-fast-xlsx-worker-fix';
     const DEFAULT_TASKS = [
+      { id: 'koc-fast-single-sheet-xlsx-cloudflare', cat: 'ECOMM', title: 'Sửa Lỗi HTTP 500 Cloudflare Worker Khi Đọc Cột & Đồng Bộ Google Sheet KOC 42 Tab', done: true, note: 'services/koc_service.py (_load_xlsx_sheets_fast): thay openpyxl.load_workbook(..., data_only=True) nạp toàn bộ 42 tab (250.72 MB RAM -> crash 128 MB Cloudflare Worker) bằng streaming zipfile + ET.iterparse chỉ đọc đúng 1-2 tab cần dùng (~5.3 MB RAM, ~2.0s), giữ nguyên link ẩn cell.hyperlink, sharedStrings, ngày tháng & parity 1-1 trên THANH 112026 và tab 2.' },
       { id: 'spa-multi-staff-per-role', cat: 'POS', title: 'Phân Công Nhiều Thợ Cho Mỗi Vai Trên Phiếu Spa (Tắm 1, Tắm 2, Cắt, Nhuộm)', done: true, note: 'Bộ chọn chip + nút "+ Thêm Tắm 2" ở popup ô Thợ và màn Tiến độ; lưu nhiều tên cách dấu phẩy trong cột sẵn có; hoa hồng chia đều công vai (Tắm 2 người giữ 50/50 cấu hình), lệch 0đ với phiếu cũ; bảng/K80/lịch sử hiện đủ Tắm 2.' },
       { id: 'contact-dup-name-spa-wallet-adjust', cat: 'POS', title: 'Cho Phép Trùng Tên Khách Hàng (Chỉ Chặn Trùng SĐT) & Owner/Admin Chỉnh Số Dư Ví Spa', done: true, note: 'Bỏ cảnh báo 409 trùng tên + popup confirm; tắt merge_duplicate_contacts() tự chạy mỗi lần khởi động (từng gộp nhầm khách cùng tên khác SĐT); PUT /api/topup/adjust/{id} nhập số dư mới + lý do bắt buộc, ghi lịch sử type=adjust, không ghi sổ quỹ; nút Chỉnh trong modal Chi tiết KH.' },
       // 0. CẬP NHẬT MỚI NHẤT (2026-12-05)

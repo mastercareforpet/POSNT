@@ -203,3 +203,57 @@ def test_supplier_contacts_fast_cte_debt_accuracy():
     finally:
         if supp_id:
             client.delete(f"/api/contacts/{supp_id}")
+
+
+def test_koc_fast_single_sheet_xml_hyperlinks_and_45_tabs(monkeypatch):
+    """Đảm bảo reader XML đọc đúng link ẩn (hyperlink), ngày tháng và bỏ qua 44 tab thừa."""
+    import datetime as dt
+
+    wb = openpyxl.Workbook()
+    ws0 = wb.active
+    ws0.title = "TabRac0"
+    ws0.cell(1, 1, "Bỏ qua")
+    for idx in range(1, 44):
+        w_extra = wb.create_sheet(f"TabRac{idx}")
+        w_extra.cell(1, 1, f"Extra {idx}")
+
+    ws = wb.create_sheet("THANH 112026")
+    ws.cell(1, 1, "KOC")
+    ws.cell(1, 2, "LINK KOC")
+    ws.cell(1, 3, "Link Air")
+    ws.cell(1, 4, "Lượt xem")
+    ws.cell(1, 5, "Ngày cập nhật")
+
+    # Hyperlink ẩn sau chữ "Xem video" (không chứa URL trong cell.value!)
+    ws.cell(2, 1, "koc_alpha")
+    ws.cell(2, 2, "https://www.tiktok.com/@koc_alpha")
+    c_hl = ws.cell(2, 3, "Xem video 1")
+    c_hl.hyperlink = "https://www.tiktok.com/@koc_alpha/video/7704599911122233344"
+    ws.cell(2, 4, 1500)
+    ws.cell(2, 5, dt.datetime(2026, 11, 20, 14, 30, 0))
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    xlsx_bytes = buf.getvalue()
+
+    # Kiểm tra _load_xlsx_sheets_fast không gọi openpyxl.load_workbook
+    def _forbid_full_load(*args, **kwargs):
+        raise AssertionError("Không được nạp toàn bộ workbook 45 tab bằng openpyxl.load_workbook")
+
+    monkeypatch.setattr(openpyxl, "load_workbook", _forbid_full_load)
+
+    info = K.inspect_sheet_tab_columns(xlsx_bytes, "THANH 112026")
+    assert info["suggested"]["video_col"] == "C"
+    col_c = next(c for c in info["columns"] if c["col"] == "C")
+    assert col_c["video_links"] == 1
+    assert col_c["unique_videos"] == 1
+
+    sheets = K._load_xlsx_sheets_fast(xlsx_bytes, ["THANH 112026"])
+    ws_fast = sheets["THANH 112026"]
+    profiles, vids = K.parse_koc_booking_sheet(ws_fast, column_mapping={"video_col": "C", "koc_col": "A", "views_col": "D"})
+    assert len(profiles) == 1
+    assert len(vids) == 1
+    assert vids[0]["video_key"] == "7704599911122233344"
+    assert vids[0]["views"] == 1500
+    assert isinstance(ws_fast.cell(2, 5).value, dt.datetime)
+

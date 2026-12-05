@@ -1,11 +1,11 @@
 {
   "project": {
     "name": "pos-pet-oem",
-    "version": "v3.6.167",
+    "version": "v3.6.168",
     "framework": "FastAPI + SQLite local (data/pos.db) / Cloudflare D1 on Vercel",
-    "git_commit": "8ae7068",
+    "git_commit": "5b910f7",
     "git_branch": "merge-main-into-cloudflare",
-    "updated_at": "2026-12-05T12:22:53",
+    "updated_at": "2026-12-05T12:30:02",
     "codegraph_stats": {
       "files_indexed": 333,
       "nodes": 7837,

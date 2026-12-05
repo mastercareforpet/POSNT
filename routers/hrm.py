@@ -2423,6 +2423,34 @@ def export_payroll(month: str, user=Depends(require_permission(PERM))):
                              headers={"Content-Disposition": f'attachment; filename="Bang_Luong_{month}.xlsx"'})
 
 
+@router.get("/payroll/{month}/boss-report")
+def get_boss_payroll_report(month: str, user=Depends(require_permission(PERM))):
+    from services.payroll_export_service import build_boss_payroll_report
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        return build_boss_payroll_report(cur, month)
+    finally:
+        conn.close()
+
+
+@router.get("/payroll/{month}/export-boss")
+def export_boss_payroll_excel(month: str, user=Depends(require_permission(PERM))):
+    from services.payroll_export_service import build_boss_payroll_report, generate_boss_payroll_excel
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        report = build_boss_payroll_report(cur, month)
+    finally:
+        conn.close()
+    buf = generate_boss_payroll_excel(report)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="Bao_Cao_Luong_Chi_Tiet_{month}.xlsx"'},
+    )
+
+
 @router.get("/my-payslip")
 def get_my_payslip(month: Optional[str] = None, staff_id: Optional[int] = None, user=Depends(get_current_user)):
     target_staff_id = user["id"]

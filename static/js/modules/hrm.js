@@ -782,6 +782,251 @@
         downloadWithAuth(`/api/hrm/payroll/${month}/export`, `Bang_Luong_${month}.xlsx`);
     };
 
+    window.exportHrmBossPayrollExcel = function() {
+        const month = getSelectedMonth();
+        downloadWithAuth(`/api/hrm/payroll/${month}/export-boss`, `Bao_Cao_Luong_Chi_Tiet_${month}.xlsx`);
+    };
+
+    function renderBossPayrollPrintHTML(report) {
+        const f = n => Math.round(Number(n || 0)).toLocaleString('vi-VN') + ' đ';
+        const fn = n => Math.round(Number(n || 0)).toLocaleString('vi-VN');
+        const shop = report.shop || {};
+        const lines = report.lines || [];
+        const totals = report.totals || {};
+
+        const summaryRows = lines.map((ln, idx) => {
+            const cs = ln.commission_sources || {};
+            const commAll = (ln.commission || 0) + (ln.spa_commission || 0) + (ln.tips || 0);
+            const bonusAll = (ln.attendance_bonus || 0) + (ln.birthday_bonus || 0) + (ln.bonus_other || 0);
+            const deductAll = ln.total_deductions || 0;
+            return `
+                <tr>
+                    <td class="c">${idx + 1}</td>
+                    <td class="mono">${escHrmHtml(ln.employee_code || '')}</td>
+                    <td><b>${escHrmHtml(ln.name || '')}</b><div class="sub">${escHrmHtml(ln.block || '')}${ln.position ? ' - ' + escHrmHtml(ln.position) : ''}</div></td>
+                    <td class="c">${ln.days_official || 0}/${ln.days_probation || 0} <span class="sub">/ ${ln.std_days || 0}</span></td>
+                    <td class="r mono">${fn(ln.pay_days)}</td>
+                    <td class="r mono">${fn((ln.allowance || 0) + (ln.fuel_other || 0) + (ln.holiday_pay || 0) + (ln.ot_pay || 0))}</td>
+                    <td class="r mono">${fn(commAll)}</td>
+                    <td class="r mono">${fn(bonusAll)}</td>
+                    <td class="r mono neg">${deductAll ? '-' + fn(deductAll) : '0'}</td>
+                    <td class="r mono net-cell">${fn(ln.net_pay)}</td>
+                </tr>
+            `;
+        }).join('');
+
+        const staffPages = lines.map((ln, idx) => {
+            const formulaRows = (ln.formulas || []).map(fr => `
+                <tr>
+                    <td>${escHrmHtml(fr.group || '')}</td>
+                    <td><b>${escHrmHtml(fr.item || '')}</b></td>
+                    <td>${escHrmHtml(fr.formula || '')}</td>
+                    <td class="r mono ${fr.amount < 0 ? 'neg' : 'pos'}">${fr.amount < 0 ? '-' + f(Math.abs(fr.amount)) : f(fr.amount)}</td>
+                </tr>
+            `).join('');
+
+            const advRows = (ln.advances_detail || []).map(a => `
+                <tr><td>${escHrmHtml(a.date_vn)} (${escHrmHtml(a.dow)})</td><td>${escHrmHtml(a.note || 'Tạm ứng')}</td><td class="c mono">${escHrmHtml(a.cashbook_code || '—')}</td><td class="r mono neg">-${f(a.amount)}</td></tr>
+            `).join('');
+
+            const otRows = (ln.overtime_detail || []).map(o => `
+                <tr><td>${escHrmHtml(o.date_vn)} (${escHrmHtml(o.dow)})</td><td>${escHrmHtml(o.note || 'Tăng ca')}</td><td class="c mono">${o.hours}h</td><td>${escHrmHtml(o.approved_by || '—')}</td></tr>
+            `).join('');
+
+            const dayRows = (ln.days || []).map(d => {
+                const wh = d.worked_min ? (d.worked_min / 60).toFixed(1) + 'h' : '—';
+                const pen = d.penalty > 0 ? '-' + fn(d.penalty) : (d.waived ? 'Miễn' : '—');
+                return `
+                    <tr class="${d.dow === 'CN' ? 'sun-row' : ''}">
+                        <td class="c mono">${escHrmHtml(d.date_vn || d.date || '')}</td>
+                        <td class="c">${escHrmHtml(d.dow || '')}</td>
+                        <td class="c"><b>${escHrmHtml(d.code || '—')}</b></td>
+                        <td class="c mono">${escHrmHtml(d.check_in || '—')}</td>
+                        <td class="c mono">${escHrmHtml(d.check_out || '—')}</td>
+                        <td class="r mono">${wh}</td>
+                        <td class="r ${d.late_min > 0 ? 'neg' : ''}">${d.late_min > 0 ? d.late_min + 'p' : '—'}</td>
+                        <td>${escHrmHtml(d.violations_label || 'Đúng giờ')}</td>
+                        <td class="r mono ${d.penalty > 0 ? 'neg' : ''}">${pen}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            const anomalyBox = (ln.anomalies && ln.anomalies.length)
+                ? `<div class="warn-box"><b>Lưu ý / Cảnh báo:</b> ${ln.anomalies.map(a => escHrmHtml(a)).join(' • ')}</div>`
+                : '';
+
+            return `
+                <div class="page-break staff-page">
+                    <div class="staff-hdr">
+                        <div>
+                            <div class="staff-title">${idx + 1}. ${escHrmHtml(ln.name || '')} <span class="badge">${escHrmHtml(ln.employee_code || '')}</span></div>
+                            <div class="sub">Khối: <b>${escHrmHtml(ln.block || '--')}</b> | Chức vụ: <b>${escHrmHtml(ln.position || '--')}</b> | Ngân hàng: <b>${escHrmHtml(ln.bank_name || '--')} ${escHrmHtml(ln.bank_account || '')}</b></div>
+                        </div>
+                        <div class="net-box">
+                            <div class="sub">THỰC LÃNH THÁNG ${escHrmHtml(report.month_vn)}</div>
+                            <div class="net-big">${f(ln.net_pay)}</div>
+                        </div>
+                    </div>
+
+                    ${anomalyBox}
+
+                    <div class="sec-title">I. DIỄN GIẢI CHI TIẾT CÁCH TÍNH LƯƠNG (GROSS: ${f(ln.gross)} | GIẢM TRỪ: -${f(ln.total_deductions)})</div>
+                    <table>
+                        <thead><tr><th style="width:85px">Nhóm</th><th style="width:190px">Khoản mục</th><th>Diễn giải công thức / Nguồn gốc</th><th class="r" style="width:115px">Số tiền</th></tr></thead>
+                        <tbody>${formulaRows || '<tr><td colspan="4" class="c">Không có dữ liệu</td></tr>'}</tbody>
+                    </table>
+
+                    ${(advRows || otRows) ? `
+                        <div class="two-col">
+                            ${advRows ? `<div><div class="sec-title">CHI TIẾT TẠM ỨNG</div><table><thead><tr><th>Ngày</th><th>Lý do</th><th>Phiếu chi</th><th class="r">Số tiền</th></tr></thead><tbody>${advRows}</tbody></table></div>` : ''}
+                            ${otRows ? `<div><div class="sec-title">CHI TIẾT TĂNG CA (OT)</div><table><thead><tr><th>Ngày</th><th>Nội dung</th><th class="c">Giờ</th><th>Duyệt bởi</th></tr></thead><tbody>${otRows}</tbody></table></div>` : ''}
+                        </div>
+                    ` : ''}
+
+                    <div class="sec-title">II. CHI TIẾT CHẤM CÔNG & VI PHẠM TRONG THÁNG (${(ln.days || []).length} NGÀY)</div>
+                    <table class="att-tbl">
+                        <thead><tr><th>Ngày</th><th>Thứ</th><th>Công</th><th>Vào</th><th>Ra</th><th class="r">Giờ làm</th><th class="r">Trễ</th><th>Vi phạm / Trạng thái</th><th class="r">Phạt (đ)</th></tr></thead>
+                        <tbody>${dayRows || '<tr><td colspan="9" class="c">Chưa có dữ liệu chấm công</td></tr>'}</tbody>
+                    </table>
+                    ${ln.manual_note ? `<div class="note-box"><b>Ghi chú lương:</b> ${escHrmHtml(ln.manual_note)}</div>` : ''}
+                </div>
+            `;
+        }).join('');
+
+        return `<!DOCTYPE html>
+<html lang="vi"><head><meta charset="UTF-8">
+<title>Báo Cáo Chi Tiết Lương Tháng ${escHrmHtml(report.month_vn)}</title>
+<style>
+    @page { size: A4; margin: 11mm; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; font-size: 11.5px; line-height: 1.38; margin: 0; padding: 16px; background: #fff; }
+    .no-print { position: sticky; top: 0; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; z-index: 10; }
+    .btn-print { background: #10b981; color: #fff; border: none; padding: 7px 16px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 12px; }
+    .hdr-top { display: flex; justify-content: space-between; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+    .shop-name { font-size: 15px; font-weight: 800; text-transform: uppercase; }
+    .report-title { font-size: 18px; font-weight: 800; text-align: center; margin: 8px 0 4px; color: #0f172a; }
+    .report-sub { text-align: center; color: #475569; font-size: 11px; margin-bottom: 12px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+    .kpi-card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; }
+    .kpi-lbl { font-size: 10px; color: #475569; text-transform: uppercase; font-weight: 700; }
+    .kpi-val { font-size: 15px; font-weight: 800; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 10.5px; }
+    th, td { border: 1px solid #cbd5e1; padding: 4px 6px; vertical-align: middle; }
+    th { background: #1e293b; color: #fff; font-weight: 700; text-align: left; }
+    .att-tbl th, .att-tbl td { padding: 2.5px 5px; font-size: 10px; }
+    .r { text-align: right; } .c { text-align: center; } .mono { font-family: Consolas, monospace; }
+    .sub { font-size: 9.5px; color: #475569; }
+    .neg { color: #be123c; font-weight: 700; } .pos { color: #047857; font-weight: 600; }
+    .net-cell { font-weight: 800; color: #065f46; background: #ecfdf5; }
+    .tot-row td { background: #e2e8f0; font-weight: 800; }
+    .sign-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 20px; text-align: center; }
+    .sign-box { font-weight: 700; font-size: 11px; }
+    .sign-space { height: 56px; }
+    .page-break { page-break-before: always; }
+    .staff-hdr { display: flex; justify-content: space-between; align-items: center; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; background: #f8fafc; margin-bottom: 8px; }
+    .staff-title { font-size: 14px; font-weight: 800; }
+    .badge { background: #e0f2fe; color: #0369a1; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-family: Consolas, monospace; }
+    .net-box { text-align: right; }
+    .net-big { font-size: 16px; font-weight: 800; color: #047857; font-family: Consolas, monospace; }
+    .sec-title { font-size: 11px; font-weight: 800; color: #1e293b; margin: 8px 0 4px; text-transform: uppercase; border-left: 3px solid #0284c7; padding-left: 6px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .sun-row { background: #f8fafc; }
+    .warn-box { background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; padding: 5px 8px; border-radius: 6px; margin-bottom: 8px; font-size: 10.5px; }
+    .note-box { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 5px 8px; border-radius: 6px; font-size: 10.5px; }
+    @media print { body { padding: 0; } .no-print { display: none !important; } }
+</style></head><body>
+    <div class="no-print">
+        <div><b>Bản In / PDF Báo Cáo Lương Chi Tiết Tháng ${escHrmHtml(report.month_vn)}</b> — ${lines.length} nhân sự (${escHrmHtml(report.status_label)})</div>
+        <button class="btn-print" onclick="window.print()">In Ngay / Lưu Thành File PDF</button>
+    </div>
+
+    <div class="hdr-top">
+        <div>
+            <div class="shop-name">${escHrmHtml(shop.shop_name || 'CỬA HÀNG')}</div>
+            ${shop.shop_address ? `<div class="sub">${escHrmHtml(shop.shop_address)}</div>` : ''}
+            ${shop.shop_phone ? `<div class="sub">ĐT: ${escHrmHtml(shop.shop_phone)}</div>` : ''}
+        </div>
+        <div class="r">
+            <div><b>Trạng thái:</b> ${escHrmHtml(report.status_label)}</div>
+            <div class="sub">Kỳ công: ${escHrmHtml(report.period_from)} – ${escHrmHtml(report.period_to)}</div>
+            <div class="sub">Xuất lúc: ${escHrmHtml(report.generated_at)}</div>
+        </div>
+    </div>
+
+    <div class="report-title">BÁO CÁO TỔNG HỢP & CHI TIẾT TÍNH LƯƠNG THÁNG ${escHrmHtml(report.month_vn)}</div>
+    <div class="report-sub">Tài liệu trình duyệt quỹ lương nhân sự (Trang 1: Tổng hợp toàn bộ — Các trang sau: Chi tiết công thức & bảng chấm công từng nhân viên)</div>
+
+    <div class="kpi-grid">
+        <div class="kpi-card"><div class="kpi-lbl">Tổng nhân sự</div><div class="kpi-val">${lines.length} NV</div></div>
+        <div class="kpi-card"><div class="kpi-lbl">Tổng thu nhập (Gross)</div><div class="kpi-val">${f(totals.gross)}</div></div>
+        <div class="kpi-card"><div class="kpi-lbl">Tổng giảm trừ & ứng</div><div class="kpi-val neg">-${f(totals.total_deductions)}</div></div>
+        <div class="kpi-card"><div class="kpi-lbl">Tổng thực lãnh (Net)</div><div class="kpi-val pos">${f(totals.net_pay)}</div></div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th class="c" style="width:28px">STT</th>
+                <th style="width:65px">Mã NV</th>
+                <th>Họ tên / Khối</th>
+                <th class="c">Công CT/TV</th>
+                <th class="r">Lương công</th>
+                <th class="r">PC + Lễ + OT</th>
+                <th class="r">Hoa hồng & Tip</th>
+                <th class="r">Thưởng</th>
+                <th class="r">Giảm trừ</th>
+                <th class="r">Thực lãnh</th>
+            </tr>
+        </thead>
+        <tbody>
+            ${summaryRows || '<tr><td colspan="10" class="c">Chưa có dữ liệu bảng lương tháng này</td></tr>'}
+            <tr class="tot-row">
+                <td colspan="4" class="c">TỔNG CỘNG (${lines.length} NHÂN SỰ)</td>
+                <td class="r mono">${fn(totals.pay_days)}</td>
+                <td class="r mono">${fn((totals.allowance || 0) + (totals.fuel_other || 0) + (totals.holiday_pay || 0) + (totals.ot_pay || 0))}</td>
+                <td class="r mono">${fn((totals.commission || 0) + (totals.spa_commission || 0) + (totals.tips || 0))}</td>
+                <td class="r mono">${fn((totals.attendance_bonus || 0) + (totals.birthday_bonus || 0) + (totals.bonus_other || 0))}</td>
+                <td class="r mono neg">-${fn(totals.total_deductions)}</td>
+                <td class="r mono net-cell">${fn(totals.net_pay)}</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="sign-grid">
+        <div class="sign-box">NGƯỜI LẬP BIỂU<div class="sub">(Ký, ghi rõ họ tên)</div><div class="sign-space"></div></div>
+        <div class="sign-box">KẾ TOÁN / KIỂM SOÁT<div class="sub">(Ký, ghi rõ họ tên)</div><div class="sign-space"></div></div>
+        <div class="sign-box">GIÁM ĐỐC / CHỦ CỬA HÀNG DUYỆT<div class="sub">(Ký, ghi rõ họ tên)</div><div class="sign-space"></div></div>
+    </div>
+
+    ${staffPages}
+</body></html>`;
+    }
+
+    window.printHrmBossPayrollReport = async function() {
+        const month = getSelectedMonth();
+        const win = window.open('', '_blank');
+        if (!win) {
+            if (window.showToast) window.showToast('Trình duyệt đang chặn popup, vui lòng cho phép mở tab mới để xem bản in', 'warning');
+            return;
+        }
+        win.document.write('<div style="font-family:sans-serif;padding:24px;color:#475569">Đang tổng hợp báo cáo chi tiết lương tháng ' + escHrmHtml(month) + '...</div>');
+        try {
+            const res = await fetch(`/api/hrm/payroll/${encodeURIComponent(month)}/boss-report`);
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                win.document.body.innerHTML = `<div style="color:#be123c;padding:24px;font-family:sans-serif">Lỗi tải báo cáo: ${escHrmHtml(err.detail || res.statusText)}</div>`;
+                return;
+            }
+            const report = await res.json();
+            win.document.open();
+            win.document.write(renderBossPayrollPrintHTML(report));
+            win.document.close();
+        } catch (e) {
+            console.error(e);
+            win.document.body.innerHTML = `<div style="color:#be123c;padding:24px;font-family:sans-serif">Lỗi kết nối khi tải báo cáo chi tiết.</div>`;
+        }
+    };
+
     // ── Chấm Công Matrix & Bảng Chi Tiết Duyệt Phạt ──
     let hrmAttCurrentView = 'matrix';
     const HRM_ATT_SORT_STORAGE_KEY = 'hrm_att_detail_sort_v1';

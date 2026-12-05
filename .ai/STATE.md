@@ -1,7 +1,7 @@
 # PROJECT STATE — POS Petcare & Retail (Cloud D1 + Vercel + Local dual-server)
 
-**Checkpoint:** 2026-12-04 — Khoi phuc cong no don chinh thuc chua huy (pending/DEPOSITED) cho NCC, loai draft/cancelled; them trang thai don o Chi tiet NCC & sua nhan Quy Cty/Ca nhan
-**Checkpoint truoc:** 2026-12-03 — Chuan hoa logic tru no FIFO NCC: chi tru don da nhan hang (loai huy/nhap/chua nhan), xep chung PO+OEM theo ngay tao, sua huy phieu nhap khong an no dau ky, dong bo Danh ba NCC & Dong Tien
+**Checkpoint:** 2026-12-05 — Them Bao cao chi tiet tinh luong cho Sep xem: Excel 5 sheet (export-boss) & Ban in/PDF A4 gop toan bo nhan su (boss-report)
+**Checkpoint truoc:** 2026-12-04 — Khoi phuc cong no don chinh thuc chua huy (pending/DEPOSITED) cho NCC, loai draft/cancelled; them trang thai don o Chi tiet NCC & sua nhan Quy Cty/Ca nhan
 **Lich su checkpoint:** .ai/checkpoints/PROJECT_STATE.json, .ai/checkpoints/CHECKPOINT_2026_10_25.md
 **Server:** Local http://127.0.0.1:8998 (MCare, data/pos.db) + :8997 (PetNT, data/pos_instance2.db)
 **Cloud:** https://mcare.mastercareforpet.com & https://petnt.mastercareforpet.com (Cloudflare Workers + Durable Object SQLite) | Vercel cu: mcarepet.vercel.app, petnt.vercel.app

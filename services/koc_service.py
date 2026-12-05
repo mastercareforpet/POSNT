@@ -10,9 +10,12 @@ import datetime
 import io
 import json
 import os
+import posixpath
 import re
 import time
 import urllib.request
+import zipfile
+import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple
 
 import httpx
@@ -500,17 +503,302 @@ def download_sheet_xlsx_bytes(sheet_url_or_id: str, use_cache: bool = False) -> 
     resp = httpx.get(export_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=45, follow_redirects=True)
     resp.raise_for_status()
     data = resp.content
+    _SHEET_BYTES_CACHE.clear()
     _SHEET_BYTES_CACHE[sheet_id] = (now, data)
     return sheet_id, data
 
 
+_XLSX_NS_M = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_XLSX_NS_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_CELL_REF_RE = re.compile(r"^([A-Z]{1,3})(\d+)$")
+_FMT_CLEAN_RE = re.compile(r'"[^"]*"|\[[^\]]*\]|\\.')
+_STD_DATE_FMT_IDS = set(range(14, 23)) | {45, 46, 47}
+_COL_IDX_CACHE: Dict[str, int] = {}
+
+
+def _col_letters_to_idx(col_str: str) -> int:
+    cached = _COL_IDX_CACHE.get(col_str)
+    if cached is not None:
+        return cached
+    idx = 0
+    for ch in col_str:
+        idx = idx * 26 + (ord(ch) - 64)
+    _COL_IDX_CACHE[col_str] = idx
+    return idx
+
+
+def _parse_cell_ref(ref: str) -> Optional[Tuple[int, int]]:
+    m = _CELL_REF_RE.match((ref or "").strip().upper())
+    if not m:
+        return None
+    return int(m.group(2)), _col_letters_to_idx(m.group(1))
+
+
+class _FastHyperlink:
+    __slots__ = ("target",)
+
+    def __init__(self, target: str):
+        self.target = target
+
+
+class _FastCell:
+    __slots__ = ("value", "hyperlink")
+
+    def __init__(self, value=None, hyperlink=None):
+        self.value = value
+        self.hyperlink = hyperlink
+
+
+_EMPTY_FAST_CELL = _FastCell(None, None)
+
+
+class _FastWorksheet:
+    """Worksheet nhẹ đọc trực tiếp từ XML 1 tab trong .xlsx, giữ tương thích với openpyxl."""
+
+    def __init__(self, title: str, cells: Dict[Tuple[int, int], _FastCell], max_row: int, max_column: int):
+        self.title = title
+        self._cells = cells
+        self.max_row = max_row
+        self.max_column = max_column
+
+    def cell(self, row: int, column: int) -> _FastCell:
+        return self._cells.get((row, column), _EMPTY_FAST_CELL)
+
+
+def _extract_xlsx_rich_text(container) -> str:
+    parts: List[str] = []
+    for child in container:
+        if child.tag == f"{_XLSX_NS_M}t":
+            if child.text:
+                parts.append(child.text)
+        elif child.tag == f"{_XLSX_NS_M}r":
+            t_el = child.find(f"{_XLSX_NS_M}t")
+            if t_el is not None and t_el.text:
+                parts.append(t_el.text)
+    return "".join(parts) if parts else "".join(container.itertext())
+
+
+def _normalize_xlsx_target(target: str) -> str:
+    raw = (target or "").strip().lstrip("/")
+    if not raw:
+        return ""
+    if not raw.startswith("xl/"):
+        raw = posixpath.normpath(posixpath.join("xl", raw))
+    else:
+        raw = posixpath.normpath(raw)
+    return raw
+
+
+def _parse_date_style_indices(zf: zipfile.ZipFile, names_set: set) -> set:
+    date_xf_ids = set()
+    if "xl/styles.xml" not in names_set:
+        return date_xf_ids
+    st_root = ET.fromstring(zf.read("xl/styles.xml"))
+    custom_date_fmts = set()
+    for nf in st_root.iter(f"{_XLSX_NS_M}numFmt"):
+        try:
+            fid = int(nf.attrib.get("numFmtId", 0))
+        except ValueError:
+            continue
+        code = _FMT_CLEAN_RE.sub("", (nf.attrib.get("formatCode") or "").lower())
+        if any(tok in code for tok in ("yy", "dd", "mm", "hh", "ss", "d/m", "m/d")):
+            custom_date_fmts.add(fid)
+    date_fmts = _STD_DATE_FMT_IDS | custom_date_fmts
+    cellxfs = st_root.find(f"{_XLSX_NS_M}cellXfs")
+    if cellxfs is not None:
+        for idx, xf in enumerate(cellxfs):
+            try:
+                fid = int(xf.attrib.get("numFmtId", 0))
+            except ValueError:
+                continue
+            if fid in date_fmts:
+                date_xf_ids.add(idx)
+    return date_xf_ids
+
+
+def _parse_single_sheet_xml(
+    zf: zipfile.ZipFile,
+    names_set: set,
+    real_name: str,
+    tgt: str,
+    sst: List[str],
+    date_xf_ids: set,
+    epoch,
+) -> _FastWorksheet:
+    base_dir, fname = tgt.rsplit("/", 1) if "/" in tgt else ("", tgt)
+    rels_path = f"{base_dir}/_rels/{fname}.rels" if base_dir else f"_rels/{fname}.rels"
+    hl_rels: Dict[str, str] = {}
+    if rels_path in names_set:
+        srels = ET.fromstring(zf.read(rels_path))
+        for el in srels:
+            if el.tag.endswith("Relationship"):
+                rid = el.attrib.get("Id", "")
+                if rid:
+                    hl_rels[rid] = el.attrib.get("Target", "")
+
+    cells: Dict[Tuple[int, int], _FastCell] = {}
+    max_r = 0
+    max_c = 0
+    cur_r = 0
+    cur_c = 0
+
+    with zf.open(tgt) as f:
+        for event, elem in ET.iterparse(f, events=("start", "end")):
+            tag = elem.tag
+            if event == "start":
+                if tag == f"{_XLSX_NS_M}row":
+                    r_attr = elem.attrib.get("r")
+                    cur_r = int(r_attr) if r_attr else (cur_r + 1)
+                    cur_c = 0
+                continue
+
+            if tag == f"{_XLSX_NS_M}c":
+                rc = _parse_cell_ref(elem.attrib.get("r", ""))
+                if rc:
+                    r_idx, c_idx = rc
+                else:
+                    cur_c += 1
+                    r_idx, c_idx = cur_r, cur_c
+                cur_c = c_idx
+                if r_idx > max_r:
+                    max_r = r_idx
+                if c_idx > max_c:
+                    max_c = c_idx
+
+                ctype = elem.attrib.get("t", "")
+                val = None
+                if ctype == "s":
+                    v_el = elem.find(f"{_XLSX_NS_M}v")
+                    if v_el is not None and v_el.text is not None:
+                        si = int(v_el.text)
+                        val = sst[si] if 0 <= si < len(sst) else ""
+                elif ctype == "inlineStr":
+                    is_el = elem.find(f"{_XLSX_NS_M}is")
+                    if is_el is not None:
+                        val = _extract_xlsx_rich_text(is_el)
+                elif ctype == "str":
+                    v_el = elem.find(f"{_XLSX_NS_M}v")
+                    val = (v_el.text or "") if v_el is not None else ""
+                elif ctype == "b":
+                    v_el = elem.find(f"{_XLSX_NS_M}v")
+                    val = (v_el.text == "1") if v_el is not None else False
+                elif ctype == "e":
+                    v_el = elem.find(f"{_XLSX_NS_M}v")
+                    val = v_el.text if v_el is not None else None
+                else:
+                    v_el = elem.find(f"{_XLSX_NS_M}v")
+                    if v_el is not None and v_el.text is not None:
+                        s_num = v_el.text
+                        try:
+                            num = float(s_num) if ("." in s_num or "e" in s_num.lower()) else int(s_num)
+                        except ValueError:
+                            num = s_num
+                        s_idx_str = elem.attrib.get("s")
+                        if isinstance(num, (int, float)) and s_idx_str and int(s_idx_str) in date_xf_ids:
+                            try:
+                                val = openpyxl.utils.datetime.from_excel(num, epoch=epoch)
+                            except Exception:
+                                val = None
+                        else:
+                            val = num
+                if val is not None:
+                    cells[(r_idx, c_idx)] = _FastCell(val, None)
+                elem.clear()
+            elif tag == f"{_XLSX_NS_M}hyperlink":
+                ref = elem.attrib.get("ref", "")
+                rid = elem.attrib.get(f"{_XLSX_NS_R}id", "")
+                target_url = hl_rels.get(rid, "")
+                if ref and target_url:
+                    parts = ref.split(":")
+                    start_rc = _parse_cell_ref(parts[0])
+                    end_rc = _parse_cell_ref(parts[1]) if len(parts) == 2 else start_rc
+                    if start_rc and end_rc:
+                        hl_obj = _FastHyperlink(target_url)
+                        for r_i in range(start_rc[0], end_rc[0] + 1):
+                            for c_i in range(start_rc[1], end_rc[1] + 1):
+                                if r_i > max_r:
+                                    max_r = r_i
+                                if c_i > max_c:
+                                    max_c = c_i
+                                existing = cells.get((r_i, c_i))
+                                if existing is not None:
+                                    existing.hyperlink = hl_obj
+                                else:
+                                    cells[(r_i, c_i)] = _FastCell(None, hl_obj)
+                elem.clear()
+            elif tag == f"{_XLSX_NS_M}row":
+                elem.clear()
+
+    return _FastWorksheet(real_name, cells, max_r, max_c)
+
+
+def _load_xlsx_sheets_fast(xlsx_bytes: bytes, tab_names: List[str]) -> Dict[str, _FastWorksheet]:
+    """Chỉ giải nén & đọc đúng các tab cần dùng thay vì nạp toàn bộ workbook 40+ tab lên RAM."""
+    requested = [t for t in tab_names if (t or "").strip()]
+    if not requested:
+        return {}
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+        names_set = set(zf.namelist())
+        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+        rid_to_target = {
+            el.attrib.get("Id", ""): el.attrib.get("Target", "")
+            for el in rels_root
+            if el.tag.endswith("Relationship")
+        }
+
+        wb_pr = wb_root.find(f"{_XLSX_NS_M}workbookPr")
+        is_1904 = wb_pr is not None and wb_pr.attrib.get("date1904") in ("1", "true", "True")
+        epoch = (
+            openpyxl.utils.datetime.CALENDAR_MAC_1904
+            if is_1904
+            else openpyxl.utils.datetime.CALENDAR_WINDOWS_1900
+        )
+
+        sheet_entries: List[Tuple[str, str]] = []
+        for sh in wb_root.iter(f"{_XLSX_NS_M}sheet"):
+            name = sh.attrib.get("name", "")
+            rid = sh.attrib.get(f"{_XLSX_NS_R}id", "")
+            tgt = _normalize_xlsx_target(rid_to_target.get(rid, ""))
+            sheet_entries.append((name, tgt))
+
+        matched: Dict[str, Tuple[str, str]] = {}
+        for req_name in requested:
+            found = next(((nm, tgt) for nm, tgt in sheet_entries if nm == req_name), None)
+            if found is None:
+                t_strip = req_name.strip().lower()
+                found = next(((nm, tgt) for nm, tgt in sheet_entries if nm.strip().lower() == t_strip), None)
+            if found and found[1] in names_set:
+                matched[req_name] = found
+
+        if not matched:
+            return {}
+
+        sst: List[str] = []
+        if "xl/sharedStrings.xml" in names_set:
+            with zf.open("xl/sharedStrings.xml") as f:
+                for event, elem in ET.iterparse(f, events=("end",)):
+                    if elem.tag == f"{_XLSX_NS_M}si":
+                        sst.append(_extract_xlsx_rich_text(elem))
+                        elem.clear()
+
+        date_xf_ids = _parse_date_style_indices(zf, names_set)
+
+        parsed_by_tgt: Dict[str, _FastWorksheet] = {}
+        out: Dict[str, _FastWorksheet] = {}
+        for req_name, (real_name, tgt) in matched.items():
+            if tgt not in parsed_by_tgt:
+                parsed_by_tgt[tgt] = _parse_single_sheet_xml(
+                    zf, names_set, real_name, tgt, sst, date_xf_ids, epoch
+                )
+            out[req_name] = parsed_by_tgt[tgt]
+        return out
+
+
 def inspect_sheet_tab_columns(xlsx_bytes: bytes, tab_name: str) -> dict:
     """Đọc cấu trúc các cột A..AZ của 1 tab trong Google Sheet, đếm số link video từng cột & gợi ý cột chuẩn."""
-    import warnings
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
-    ws = _find_sheet_by_name(wb, tab_name)
+    sheets = _load_xlsx_sheets_fast(xlsx_bytes, [tab_name])
+    ws = sheets.get(tab_name)
     if ws is None:
         raise ValueError(f"Không tìm thấy tab '{tab_name}' trong Google Sheet")
 
@@ -1066,11 +1354,6 @@ def sync_source_from_xlsx_bytes(cur, source_id: int, xlsx_bytes: bytes) -> dict:
         raise ValueError("Không tìm thấy nguồn KOC")
     src_dict = dict(src)
 
-    import warnings
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=True)
-
     koc_tab = (src_dict.get("koc_tab_name") or "").strip()
     video_tab = (src_dict.get("video_tab_name") or "").strip()
     col_mapping: dict = {}
@@ -1086,14 +1369,15 @@ def sync_source_from_xlsx_bytes(cur, source_id: int, xlsx_bytes: bytes) -> dict:
     meta_koc: dict = {}
     meta_vid: dict = {}
 
-    ws_koc = _find_sheet_by_name(wb, koc_tab)
+    sheets = _load_xlsx_sheets_fast(xlsx_bytes, [koc_tab, video_tab])
+    ws_koc = sheets.get(koc_tab) if koc_tab else None
     if ws_koc is not None:
         profiles_list, booking_videos = parse_koc_booking_sheet(ws_koc, column_mapping=col_mapping, out_meta=meta_koc)
         # Nếu người dùng chọn 1 tab danh sách Video thuần (vd 'Tiktok', 'Tiktok_ChiTiet', '2') vào ô Tab chính
         if not profiles_list and not booking_videos:
             booking_videos, _ = parse_video_views_sheet(ws_koc, column_mapping=col_mapping, out_meta=meta_koc)
 
-    ws_vid = _find_sheet_by_name(wb, video_tab)
+    ws_vid = sheets.get(video_tab) if video_tab else None
     if ws_vid is not None and (ws_koc is None or ws_vid.title != ws_koc.title):
         # Chỉ áp column_mapping cho ws_vid nếu không có koc_tab riêng
         vid_cmap = col_mapping if ws_koc is None else None

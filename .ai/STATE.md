@@ -1,7 +1,7 @@
 # PROJECT STATE — POS Petcare & Retail (Cloud D1 + Vercel + Local dual-server)
 
-**Checkpoint:** 2026-12-05 — Sua tinh cong Thuc tap sinh (1 ca = 1 cong du di 30p, full ngay >= 7h = 2 cong 2X, bo ap 85% TV, ho tro chinh tay 2X) & Bao cao chi tiet tinh luong cho Sep (Excel 5 sheet + In/PDF A4)
-**Checkpoint truoc:** 2026-12-04 — Khoi phuc cong no don chinh thuc chua huy (pending/DEPOSITED) cho NCC, loai draft/cancelled; them trang thai don o Chi tiet NCC & sua nhan Quy Cty/Ca nhan
+**Checkpoint:** 2026-12-05 — Sua loi HTTP 500 Cloudflare Worker khi doc cot & dong bo Google Sheet KOC 42 tab (`_load_xlsx_sheets_fast` chi doc XML dung tab can dung, giam 250.72 MB -> 5.31 MB RAM)
+**Checkpoint truoc:** 2026-12-05 — Sua tinh cong Thuc tap sinh (1 ca = 1 cong du di 30p, full ngay >= 7h = 2 cong 2X, bo ap 85% TV, ho tro chinh tay 2X) & Bao cao chi tiet tinh luong cho Sep (Excel 5 sheet + In/PDF A4)
 **Lich su checkpoint:** .ai/checkpoints/PROJECT_STATE.json, .ai/checkpoints/CHECKPOINT_2026_10_25.md
 **Server:** Local http://127.0.0.1:8998 (MCare, data/pos.db) + :8997 (PetNT, data/pos_instance2.db)
 **Cloud:** https://mcare.mastercareforpet.com & https://petnt.mastercareforpet.com (Cloudflare Workers + Durable Object SQLite) | Vercel cu: mcarepet.vercel.app, petnt.vercel.app
@@ -10,17 +10,20 @@
 
 ---
 
-## 1. Phiên Hiện Tại (2026-12-04) — Khôi phục công nợ đơn chờ nhận/đã cọc & hiện trạng thái đơn ở Chi tiết NCC
+## 1. Phiên Hiện Tại (2026-12-05) — Sửa lỗi HTTP 500 Worker threw exception khi đọc cột & đồng bộ Google Sheet KOC 42 tab
 
-- **Van de (anh bao kem anh Chanh Nemo):** Sau ban sua `7e2aa9e`, tat ca NCC bi hien thi thieu cong no (vd Anh Chanh Nemo co tong phieu no 30.393.000d nhung Chi tiet chi hien 18.470.730d) do `PO_DEBT_WHERE`/`OEM_DEBT_WHERE` chi tinh `received`/`RECEIVED`/`COMPLETED`, loai ca phieu chinh thuc `pending` (Cho nhan) va `DEPOSITED` (Da coc); bang Lich su trong `Chi tiet NCC` thieu cot Trang thai va `Xem don no` nhan quy PO theo VAT thay vi `fund_source`.
-- **Fix:**
-  - `services/supplier_debt_service.py`: doi `PO_DEBT_WHERE` sang `LOWER(COALESCE(p.status, '')) NOT IN ('cancelled', 'draft')` va `OEM_DEBT_WHERE` sang `UPPER(COALESCE(o.status, '')) NOT IN ('CANCELLED', 'DRAFT')`; chuan hoa `fund_source` (`COMPANY`/`PERSONAL`) va `has_vat` cho PO/OEM.
-  - `routers/oem.py`, `routers/purchases.py`, `database.py:init_db()`, `routers/ai_assistant.py`: dung `sync_supplier_debt` thay vi cong/tru `contacts.debt` thu cong khi tao/sua/chot/coc/nhan hang/huy/sua phi ship; `pay_single_order_debt` chan `cancelled` va `draft`, cho phep thanh toan `pending`/`DEPOSITED`.
-  - `routers/partners.py`, `templates/index.html`, `static/js/modules/contacts.js`, `static/js/modules/cashflow.js`: them cot `Trang Thai` + badge vao modal `Chi Tiet Doi Tac`; `viewCFDSupplierOrders`, `openModalPaySingleOrder`, `renderPlanOrdersDropdown` hien dung Quy Cty/Ca nhan theo `fund_source` thuc te va bo khoa radio cung.
+- **Van de (anh bao tren Cloudflare `mcare.mastercareforpet.com`):** Khi dan link Google Sheet 42 tab (`THANH 112026`), `1. Tai DS Tab` chay duoc (`read_only=True`, 5.86 MB RAM) nhung chon tab o muc 2 (`POST /api/marketplace/koc/inspect-columns`) bi `HTTP 500 (Worker threw exception)`. Nguyen nhan: `inspect_sheet_tab_columns` va `sync_source_from_xlsx_bytes` dung `openpyxl.load_workbook(..., data_only=True)` nap toan bo 42 tab (24.73 MB XML) -> ton **250.72 MB RAM & 29.80s**, vuot tran 128 MB RAM cua Cloudflare Worker.
+- **Fix (`services/koc_service.py`):** Them `_load_xlsx_sheets_fast()` (`zipfile` + streaming `ET.iterparse`) chi doc dung XML cua 1-2 tab can dung, ho tro day du `sharedStrings`, `inlineStr`, ngay thang (`styles.xml`) va link an `cell.hyperlink.target` (`_rels/*.rels`). Giam dinh RAM xuong **~5.3 MB** (`~2.0s`), khop 1-1 `openpyxl` (153 KOC / 498 video o `THANH 112026`, 423 video o tab `2`); gioi han `_SHEET_BYTES_CACHE` con 1 entry tranh phinh RAM isolate; dong bo `cloudflare/build.py`.
 
 ## 2. Bằng Chứng Kiểm Thử
-- `tests/test_supplier_fifo_excludes_cancelled_and_unreceived.py` + `test_pay_single_order_debt.py` + 8 bo test cong no/OEM/cashbook/checkpoint/git-hygiene + `node --check` `contacts.js`/`cashflow.js`.
-- Can deploy Cloudflare (`cd cloudflare && python build.py && npx wrangler deploy`) de day len `pos-mcare` va `pos-petnt`.
+- `tests/test_activity_log_koc_columns_excel_po_perf.py` + `tests/test_koc_management_and_commission.py`: 5/5 pass (co test hyperlink an + workbook 45 tab chan `openpyxl.load_workbook`); doi chieu 1-1 tren file that 42 tab (`THANH 112026`, `THANH 72026`, `2`).
+- Can deploy Cloudflare (`cd cloudflare && npx wrangler deploy` cho `pos-mcare` va `pos-petnt`) de dua ban sua len may chu Cloud.
+
+---
+
+## Phien 2026-12-04 — Khoi phuc cong no don cho nhan/da coc NCC & trang thai don Chi tiet NCC
+
+- **Van de (anh bao kem anh Chanh Nemo):** Sau ban sua `7e2aa9e`, tat ca NCC bi hien thi thieu cong no (vd Anh Chanh Nemo co tong phieu no 30.393.000d nhung Chi tiet chi hien 18.470.730d) do `PO_DEBT_WHERE`/`OEM_DEBT_WHERE` chi tinh `received`/`RECEIVED`/`COMPLETED`, loai ca phieu chinh thuc `pending` (Cho nhan) va `DEPOSITED` (Da coc); bang Lich su trong `Chi tiet NCC` thieu cot Trang thai va `Xem don no` nhan quy PO theo VAT thay vi `fund_source`.
 
 ---
 

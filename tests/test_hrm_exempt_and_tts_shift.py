@@ -74,3 +74,19 @@ def test_tts_not_treated_as_probation():
 def test_tts_credit_override_2x():
     r = day(TTS_SANG, TUE, ["08:00", "12:00"], credit_override=2.0)
     assert (r.code, r.credit) == ("2X", 2.0)
+
+
+def test_tts_no_attendance_bonus_even_when_full_days():
+    from services.payroll_engine import calc_payslip
+    days = [day(TTS_SANG, date(2026, 11, 2), ["08:00", "17:30"]) for _ in range(15)]
+    p = calc_payslip(
+        base_salary=3_000_000,
+        allowance=0,
+        std_days_month=26,
+        std_hours=4.0,
+        days=days,
+        is_tts=True,
+        rules=R,
+    )
+    assert p["days_official"] == 30.0
+    assert p["attendance_bonus"] == 0

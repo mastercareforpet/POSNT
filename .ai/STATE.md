@@ -10,14 +10,23 @@
 
 ---
 
-## 1. Phiên Hiện Tại (2026-12-05) — Sửa lỗi HTTP 500 Worker threw exception khi đọc cột & đồng bộ Google Sheet KOC 42 tab
+## 1. Phiên Hiện Tại (2026-12-13) — Hoan tat deploy Cloudflare dang do (fix KOC OOM)
+- **Da deploy ca hai Worker** mang ban fix `_load_xlsx_sheets_fast()` (sua HTTP 500 OOM khi doc Google Sheet KOC 42 tab):
+  - `pos-mcare`: `.venv/Scripts/python.exe cloudflare/build.py --deps` + `npx wrangler deploy` -> Version `f1d0951e-8873-4483-bc2a-a40524fdd1f9`.
+  - `pos-petnt`: `npx wrangler deploy --name pos-petnt --var POS_STORE:petnt` -> Version `775ed2da-bc19-4c4e-9bec-339f903f9827`.
+- **Xac minh song that:** `GET /api/ping` tren ca `mcare.mastercareforpet.com` va `petnt.mastercareforpet.com` tra `{"app":"pos-offline-petcare",...}` HTTP 200. Test fix KOC (`tests/test_activity_log_koc_columns_excel_po_perf.py` + `tests/test_koc_management_and_commission.py`) 5/5 pass truoc khi build.
+- **Luu y version hien thi:** `/api/ping` tra `version: v3.6.5` (doc tu `version.json` tinh, khong co git o Cloudflare Worker runtime) trong khi STATE.md cu ghi `v3.6.121+` (dem dong git local qua `version_helper.py`). Day la hanh vi da biet, khong phai loi deploy — hai co che khac nhau giua local va Cloudflare.
+- **Chua lam (deploy xong khong co nghia het viec):** dong bo don thuc te Thang 10/2026 Ban Hang San TMDT -> Pancake, doi soat bang luong thang 10 (van con trong "Viec Ke Tiep" cu).
 
+---
+
+## Phien 2026-12-05 — Sửa lỗi HTTP 500 Worker threw exception khi đọc cột & đồng bộ Google Sheet KOC 42 tab
 - **Van de (anh bao tren Cloudflare `mcare.mastercareforpet.com`):** Khi dan link Google Sheet 42 tab (`THANH 112026`), `1. Tai DS Tab` chay duoc (`read_only=True`, 5.86 MB RAM) nhung chon tab o muc 2 (`POST /api/marketplace/koc/inspect-columns`) bi `HTTP 500 (Worker threw exception)`. Nguyen nhan: `inspect_sheet_tab_columns` va `sync_source_from_xlsx_bytes` dung `openpyxl.load_workbook(..., data_only=True)` nap toan bo 42 tab (24.73 MB XML) -> ton **250.72 MB RAM & 29.80s**, vuot tran 128 MB RAM cua Cloudflare Worker.
 - **Fix (`services/koc_service.py`):** Them `_load_xlsx_sheets_fast()` (`zipfile` + streaming `ET.iterparse`) chi doc dung XML cua 1-2 tab can dung, ho tro day du `sharedStrings`, `inlineStr`, ngay thang (`styles.xml`) va link an `cell.hyperlink.target` (`_rels/*.rels`). Giam dinh RAM xuong **~5.3 MB** (`~2.0s`), khop 1-1 `openpyxl` (153 KOC / 498 video o `THANH 112026`, 423 video o tab `2`); gioi han `_SHEET_BYTES_CACHE` con 1 entry tranh phinh RAM isolate; dong bo `cloudflare/build.py`.
 
 ## 2. Bằng Chứng Kiểm Thử
 - `tests/test_activity_log_koc_columns_excel_po_perf.py` + `tests/test_koc_management_and_commission.py`: 5/5 pass (co test hyperlink an + workbook 45 tab chan `openpyxl.load_workbook`); doi chieu 1-1 tren file that 42 tab (`THANH 112026`, `THANH 72026`, `2`).
-- Can deploy Cloudflare (`cd cloudflare && npx wrangler deploy` cho `pos-mcare` va `pos-petnt`) de dua ban sua len may chu Cloud.
+- Da deploy Cloudflare (`cd cloudflare && npx wrangler deploy` cho `pos-mcare` va `pos-petnt`, xem Phien 2026-12-13 o tren) — ban sua da len may chu Cloud.
 
 ---
 
@@ -74,7 +83,7 @@
 ---
 
 ## 4. Việc Kế Tiếp
-- [ ] Deploy `cloudflare/build.py` + `npx wrangler deploy` cho `pos-mcare` va `pos-petnt` sau khi user test OK.
+- [x] Deploy `cloudflare/build.py` + `npx wrangler deploy` cho `pos-mcare` va `pos-petnt` — xong 2026-12-13.
 - [ ] Dong bo don thuc te Thang 10/2026 tren Ban Hang San TMDT -> Pancake va doi soat bang luong thang 10.
 
 ---

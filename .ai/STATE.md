@@ -84,7 +84,7 @@
 
 ## 4. Việc Kế Tiếp
 - [x] Deploy `cloudflare/build.py` + `npx wrangler deploy` cho `pos-mcare` va `pos-petnt` — xong 2026-12-13.
-- [ ] Dong bo don thuc te Thang 10/2026 tren Ban Hang San TMDT -> Pancake va doi soat bang luong thang 10.
+- [PAUSED] Dong bo don thuc te Thang 10/2026 tren Ban Hang San TMDT -> Pancake va doi soat bang luong thang 10 — **tam dung vo thoi han theo yeu cau cua anh (2026-12-13)**, khong phai da lam xong, chi khong uu tien hien tai. Mo lai khi anh yeu cau ro rang.
 
 ---
 
